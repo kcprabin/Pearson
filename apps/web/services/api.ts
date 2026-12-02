@@ -13,10 +13,14 @@ import type {
 import type { RealtimeConnectionStatus } from './realtime';
 import { DEMO_TOKEN } from '../Contexts/Authprovider';
 
-const API_BASE =
-  import.meta.env.VITE_AUTH_API_BASE_URL || 'http://localhost:3000/hotel';
-const ROOT_API =
-  import.meta.env.VITE_API_URL || API_BASE.replace(/\/hotel\/?$/, '');
+const ROOT_API = (
+  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_AUTH_API_BASE_URL ||
+  'http://localhost:3000'
+)
+  .replace(/\/+$/, '')
+  .replace(/\/(auth|hotel)$/, '');
+const API_BASE = `${ROOT_API}/hotel`;
 
 const DEFAULT_ORDERS: Order[] = [
   {

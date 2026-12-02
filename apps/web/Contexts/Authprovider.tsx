@@ -29,9 +29,14 @@ const DEMO_USER: user = {
 };
 
 const AUTH_STORAGE_KEY = 'pearson_auth_user';
-const AUTH_API_BASE_URL =
+const RAW_API_URL = (
+  import.meta.env.VITE_API_URL ||
   import.meta.env.VITE_AUTH_API_BASE_URL ||
-  `${(import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/+$/, '')}/auth`;
+  'http://localhost:3000'
+)
+  .replace(/\/+$/, '')
+  .replace(/\/(auth|hotel)$/, '');
+const AUTH_API_BASE_URL = `${RAW_API_URL}/auth`;
 
 export const Authprovider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<user | null>(() => {
