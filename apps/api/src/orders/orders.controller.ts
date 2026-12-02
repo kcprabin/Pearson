@@ -109,7 +109,14 @@ export class OrdersController {
     @Body() body: CreateTenantOrderDto,
   ) {
     return this.ordersService.createOrderFromApi(req.user!.restaurantId, {
-      ...body,
+      username: body.username,
+      restaurantName: body.restaurantName,
+      items: body.items,
+      price: body.price,
+      orderType: body.orderType,
+      specialRequests: body.specialRequests,
+      senderJid: body.senderJid,
+      orderCode: body.orderCode,
       botId: req.user!.botId,
     });
   }

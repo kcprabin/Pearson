@@ -1,5 +1,4 @@
 import {
-  IsDate,
   IsArray,
   IsEmail,
   IsNotEmpty,
