@@ -210,6 +210,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ onUpdateRestaurant }) 
             <div className="mt-3 space-y-3 text-xs">
               <div>
                 <span className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
+                  WhatsApp Bot ID (Tenant Scope)
+                </span>
+                <code className="mt-1 block rounded bg-slate-100 p-2 font-mono text-[11px] text-slate-700 truncate select-all">
+                  {user?.botId || String(user?.restaurantId || user?.id || 'unlinked')}
+                </code>
+              </div>
+
+              <div>
+                <span className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
                   Thread ID (Conversation Anchor)
                 </span>
                 <code className="mt-1 block rounded bg-slate-100 p-2 font-mono text-[11px] text-slate-700 truncate select-all">

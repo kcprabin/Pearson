@@ -2,11 +2,13 @@ import { createBrowserRouter, createRoutesFromElements, Route, Navigate } from '
 import Loginpage from '../Pages/Loginpage';
 import Dashboard from '../Pages/Dashboard';
 import FeedbackPage from '../Pages/FeedbackPage';
+import SetupPage from '../Pages/SetupPage';
 import ProtectedRoute from './ProtectedRoute';
 
 const router = createBrowserRouter(
   createRoutesFromElements(
     <>
+      <Route path="/setup" element={<SetupPage />} />
       <Route path="/login" element={<Loginpage />} />
       <Route path="/feedback/:restaurantId" element={<FeedbackPage />} />
       <Route path="/feedback" element={<FeedbackPage />} />

@@ -7,6 +7,7 @@ export type user = {
   id: string | number;
   role: string;
   token: string;
+  botId?: string;
   hotelId?: string;
   Hotelid?: string;
   isHotelOwner?: boolean;
@@ -17,6 +18,8 @@ export type user = {
   email?: string;
   ownerEmail?: string;
   ownerPhoneNumber?: string;
+  policies?: string;
+  isDemo?: boolean;
 };
 
 export type AuthContextType = {

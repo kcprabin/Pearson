@@ -7,72 +7,63 @@ import type {
   MenuItem,
   KnowledgeDocument,
   OrderStatus,
+  BaileysQrPayload,
+  OrderRealtimeSseEvent,
 } from '../types/dashboard';
+import { DEMO_TOKEN } from '../Contexts/Authprovider';
 
-const API_BASE = import.meta.env.VITE_AUTH_API_BASE_URL || 'http://localhost:3000/hotel';
+const API_BASE =
+  import.meta.env.VITE_AUTH_API_BASE_URL || 'http://localhost:3000/hotel';
 const ROOT_API = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
-// Initial default realistic mock data for Pearson
 const DEFAULT_ORDERS: Order[] = [
   {
     id: 1048,
+    orderCode: 'ORD-1048',
     username: 'Amelia Stone',
     restaurantId: 1,
     restaurantName: 'Sunrise Bistro & Lounge',
     items: ['Grilled Salmon Bowl', 'Fresh Citrus Soda', 'Matcha Basque Cheesecake'],
     price: 38,
+    orderType: 'delivery',
     orderStatus: 'pending',
     createdAt: new Date(Date.now() - 4 * 60 * 1000).toISOString(),
   },
   {
     id: 1047,
+    orderCode: 'ORD-1047',
     username: 'Marcus Chen',
     restaurantId: 1,
     restaurantName: 'Sunrise Bistro & Lounge',
     items: ['Truffle Wagyu Burger', 'Rosemary Fries', 'Craft Cold Brew'],
     price: 29,
+    orderType: 'takeaway',
     orderStatus: 'preparing',
     createdAt: new Date(Date.now() - 19 * 60 * 1000).toISOString(),
   },
   {
     id: 1046,
+    orderCode: 'ORD-1046',
     username: 'Pooja Sharma',
     restaurantId: 1,
     restaurantName: 'Sunrise Bistro & Lounge',
     items: ['Paneer Tikka Platter', 'Garlic Naan (x2)', 'Mango Lassi'],
     price: 24,
-    orderStatus: 'preparing',
+    orderType: 'dine-in',
+    orderStatus: 'ready',
     createdAt: new Date(Date.now() - 45 * 60 * 1000).toISOString(),
   },
   {
     id: 1045,
+    orderCode: 'ORD-1045',
     username: 'Noah Williams',
     restaurantId: 1,
     restaurantName: 'Sunrise Bistro & Lounge',
     items: ['Margherita Woodfired Pizza', 'Tiramisu', 'Sparkling Water'],
     price: 32,
+    orderType: 'takeaway',
     orderStatus: 'completed',
     createdAt: new Date(Date.now() - 95 * 60 * 1000).toISOString(),
-  },
-  {
-    id: 1044,
-    username: 'Sofia Patel',
-    restaurantId: 1,
-    restaurantName: 'Sunrise Bistro & Lounge',
-    items: ['Avocado Sourdough Toast', 'Organic Poached Eggs', 'Flat White'],
-    price: 21,
-    orderStatus: 'completed',
-    createdAt: new Date(Date.now() - 160 * 60 * 1000).toISOString(),
-  },
-  {
-    id: 1043,
-    username: 'David Miller',
-    restaurantId: 1,
-    restaurantName: 'Sunrise Bistro & Lounge',
-    items: ['Crispy Calamari', 'Seafood Linguine', 'House Pinot Grigio'],
-    price: 54,
-    orderStatus: 'completed',
-    createdAt: new Date(Date.now() - 240 * 60 * 1000).toISOString(),
   },
 ];
 
@@ -83,11 +74,12 @@ const DEFAULT_FEEDBACK: Feedback[] = [
     restaurantId: 1,
     restaurantName: 'Sunrise Bistro & Lounge',
     feedbackText:
-      'The voice ordering through WhatsApp was ridiculously smooth! I asked the AI for spicy vegetarian recommendations and it instantly suggested the Paneer Tikka. Arrived hot and super flavorful.',
+      'Ordering through WhatsApp was ridiculously smooth! I asked the AI for spicy vegetarian recommendations and it suggested the Paneer Tikka.',
     rating: 5,
     category: 'AI Ordering Experience',
     createdAt: new Date(Date.now() - 35 * 60 * 1000).toISOString(),
-    reply: 'Thank you Aayush! We tuned our AI assistant to know our spice levels inside out. Looking forward to your next order!',
+    reply:
+      'Thank you Aayush! Looking forward to your next order.',
   },
   {
     id: 2,
@@ -95,44 +87,10 @@ const DEFAULT_FEEDBACK: Feedback[] = [
     restaurantId: 1,
     restaurantName: 'Sunrise Bistro & Lounge',
     feedbackText:
-      'Grilled Salmon was cooked to perfection with crispy skin. Pearson confirmed my order details via WhatsApp within seconds. 10/10 dining experience!',
+      'Grilled Salmon was cooked to perfection. Pearson confirmed my order details via WhatsApp within seconds.',
     rating: 5,
     category: 'Food Quality',
     createdAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
-  },
-  {
-    id: 3,
-    username: 'Marcus Chen',
-    restaurantId: 1,
-    restaurantName: 'Sunrise Bistro & Lounge',
-    feedbackText:
-      'Burger was juicy and the packaging kept the fries completely crisp. WhatsApp updates on prep progress were very helpful.',
-    rating: 5,
-    category: 'Delivery & Service',
-    createdAt: new Date(Date.now() - 5 * 3600 * 1000).toISOString(),
-  },
-  {
-    id: 4,
-    username: 'Elena Rostova',
-    restaurantId: 1,
-    restaurantName: 'Sunrise Bistro & Lounge',
-    feedbackText:
-      'Food was tasty but took around 35 minutes instead of the estimated 20 minutes during peak dinner rush. Still worth it!',
-    rating: 4,
-    category: 'Delivery Speed',
-    createdAt: new Date(Date.now() - 18 * 3600 * 1000).toISOString(),
-    reply: 'Thanks for the honest feedback Elena! We are scaling our kitchen team during Friday rushes to keep times under 20 mins.',
-  },
-  {
-    id: 5,
-    username: 'Rajesh K.',
-    restaurantId: 1,
-    restaurantName: 'Sunrise Bistro & Lounge',
-    feedbackText:
-      'Loved how easy it is to order via WhatsApp audio message. The Pearson AI assistant accurately understood my Nepali-English accent!',
-    rating: 5,
-    category: 'AI Ordering Experience',
-    createdAt: new Date(Date.now() - 28 * 3600 * 1000).toISOString(),
   },
 ];
 
@@ -142,7 +100,8 @@ const DEFAULT_MENU: MenuItem[] = [
     name: 'Grilled Salmon Bowl',
     category: 'Mains',
     price: 22,
-    description: 'Fresh Norwegian salmon, seasoned quinoa, avocado, edamame & yuzu glaze.',
+    description:
+      'Fresh Norwegian salmon, seasoned quinoa, avocado, edamame & yuzu glaze.',
     available: true,
   },
   {
@@ -150,7 +109,8 @@ const DEFAULT_MENU: MenuItem[] = [
     name: 'Truffle Wagyu Burger',
     category: 'Mains',
     price: 19,
-    description: 'A5 Wagyu blend patty, black truffle aioli, aged cheddar & brioche bun.',
+    description:
+      'A5 Wagyu blend patty, black truffle aioli, aged cheddar & brioche bun.',
     available: true,
   },
   {
@@ -158,7 +118,8 @@ const DEFAULT_MENU: MenuItem[] = [
     name: 'Margherita Woodfired Pizza',
     category: 'Pizza',
     price: 16,
-    description: 'San Marzano tomatoes, fresh buffalo mozzarella, fragrant basil & olive oil.',
+    description:
+      'San Marzano tomatoes, fresh buffalo mozzarella, fragrant basil & olive oil.',
     available: true,
   },
   {
@@ -166,23 +127,8 @@ const DEFAULT_MENU: MenuItem[] = [
     name: 'Paneer Tikka Platter',
     category: 'Appetizers',
     price: 14,
-    description: 'Smoky clay-oven roasted cottage cheese, bell peppers, mint chutney.',
-    available: true,
-  },
-  {
-    id: 'm-5',
-    name: 'Matcha Basque Cheesecake',
-    category: 'Desserts',
-    price: 8,
-    description: 'Ceremonial Uji matcha, caramelised burnt top, velvety creamy core.',
-    available: true,
-  },
-  {
-    id: 'm-6',
-    name: 'Craft Cold Brew',
-    category: 'Beverages',
-    price: 5,
-    description: 'Slow-steeped organic single-origin Ethiopian beans over crystal ice.',
+    description:
+      'Smoky clay-oven roasted cottage cheese, bell peppers, mint chutney.',
     available: true,
   },
 ];
@@ -196,25 +142,38 @@ const DEFAULT_DOCUMENTS: KnowledgeDocument[] = [
     uploadedAt: 'Nov 20, 2026',
     status: 'indexed',
   },
-  {
-    id: 'doc-2',
-    name: 'Allergens_and_Dietary_Guide.docx',
-    size: '840 KB',
-    type: 'DOCX',
-    uploadedAt: 'Nov 21, 2026',
-    status: 'indexed',
-  },
-  {
-    id: 'doc-3',
-    name: 'Restaurant_Operating_Policies.pdf',
-    size: '1.1 MB',
-    type: 'PDF',
-    uploadedAt: 'Nov 22, 2026',
-    status: 'indexed',
-  },
 ];
 
-// Helper to get local storage data
+const DEFAULT_POLICIES =
+  'Open daily 10:00 AM - 10:00 PM. Dine-in, takeaway, and local delivery available. Allergen notice: please mention nut, dairy, or gluten allergies before confirming.';
+
+function isDemoSession(): boolean {
+  try {
+    const token = localStorage.getItem('token');
+    if (token === DEMO_TOKEN) return true;
+    const rawUser = localStorage.getItem('pearson_auth_user');
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      return Boolean(parsed?.isDemo || parsed?.token === DEMO_TOKEN);
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+function authConfig(timeout = 4000) {
+  const token = localStorage.getItem('token');
+  return {
+    withCredentials: true,
+    timeout,
+    headers:
+      token && token !== 'cookie-session'
+        ? { Authorization: `Bearer ${token}` }
+        : undefined,
+  };
+}
+
 function getLocal<T>(key: string, fallback: T): T {
   try {
     const item = localStorage.getItem(`pearson_${key}`);
@@ -235,74 +194,139 @@ function setLocal<T>(key: string, value: T): void {
 export const api = {
   // Orders
   async getOrders(restaurantId: number | string = 1): Promise<Order[]> {
+    if (isDemoSession()) {
+      return getLocal<Order[]>('orders', DEFAULT_ORDERS);
+    }
+
     try {
-      const res = await axios.get(`${API_BASE}/getOrders/${restaurantId}`, { timeout: 2500 });
-      if (res.data?.data && Array.isArray(res.data.data) && res.data.data.length > 0) {
+      const res = await axios.get(`${ROOT_API}/orders`, authConfig(3500));
+      if (Array.isArray(res.data?.data)) {
         return res.data.data;
       }
     } catch {
-      // Fallback to local storage
+      const res = await axios.get(
+        `${API_BASE}/getOrders/${restaurantId}`,
+        authConfig(3500),
+      );
+      if (Array.isArray(res.data?.data)) {
+        return res.data.data;
+      }
     }
-    return getLocal<Order[]>('orders', DEFAULT_ORDERS);
+    return [];
   },
 
   async createOrder(
     restaurantId: number | string,
     order: { username: string; restaurantName: string; items: string[]; price: number },
   ): Promise<Order> {
-    const newOrder: Order = {
-      id: Math.floor(1000 + Math.random() * 9000),
-      username: order.username,
-      restaurantId: Number(restaurantId) || 1,
-      restaurantName: order.restaurantName,
-      items: order.items,
-      price: order.price,
-      orderStatus: 'pending',
-      createdAt: new Date().toISOString(),
-    };
-
-    try {
-      await axios.post(`${API_BASE}/Order/${restaurantId}`, order, { timeout: 3000 });
-    } catch {
-      console.log('Order created locally in store (backend unavailable)');
+    if (isDemoSession()) {
+      const newOrder: Order = {
+        id: Math.floor(1000 + Math.random() * 9000),
+        orderCode: `ORD-${Math.floor(1000 + Math.random() * 9000)}`,
+        username: order.username,
+        restaurantId: Number(restaurantId) || 1,
+        restaurantName: order.restaurantName,
+        items: order.items,
+        price: order.price,
+        orderStatus: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      const updated = [newOrder, ...getLocal<Order[]>('orders', DEFAULT_ORDERS)];
+      setLocal('orders', updated);
+      return newOrder;
     }
 
-    const currentOrders = getLocal<Order[]>('orders', DEFAULT_ORDERS);
-    const updated = [newOrder, ...currentOrders];
-    setLocal('orders', updated);
-    return newOrder;
+    const res = await axios.post(`${ROOT_API}/orders`, order, authConfig(5000));
+    return res.data.data;
   },
 
-  async updateOrderStatus(orderId: number | string, status: OrderStatus): Promise<boolean> {
-    try {
-      await axios.post(
-        `${API_BASE}/updateOrderStatus/${orderId}`,
-        { status },
-        { timeout: 3000 },
+  async updateOrderStatus(
+    orderId: number | string,
+    status: OrderStatus,
+  ): Promise<Order | boolean> {
+    if (isDemoSession()) {
+      const currentOrders = getLocal<Order[]>('orders', DEFAULT_ORDERS);
+      const updated = currentOrders.map((o) =>
+        String(o.id) === String(orderId) ? { ...o, orderStatus: status } : o,
       );
-    } catch {
-      // Offline fallback
+      setLocal('orders', updated);
+      return true;
     }
 
-    const currentOrders = getLocal<Order[]>('orders', DEFAULT_ORDERS);
-    const updated = currentOrders.map((o) =>
-      String(o.id) === String(orderId) ? { ...o, orderStatus: status } : o,
-    );
-    setLocal('orders', updated);
-    return true;
+    try {
+      const res = await axios.patch(
+        `${ROOT_API}/orders/${orderId}/status`,
+        { status },
+        authConfig(4000),
+      );
+      return res.data?.data ?? true;
+    } catch {
+      const res = await axios.post(
+        `${API_BASE}/updateOrderStatus/${orderId}`,
+        { status },
+        authConfig(4000),
+      );
+      return res.data?.data ?? true;
+    }
+  },
+
+  subscribeOrdersStream(
+    onEvent: (event: OrderRealtimeSseEvent) => void,
+    onError?: (err: Event) => void,
+  ): () => void {
+    if (isDemoSession() || typeof EventSource === 'undefined') {
+      return () => {};
+    }
+
+    const token = localStorage.getItem('token');
+    const query =
+      token && token !== 'cookie-session'
+        ? `?token=${encodeURIComponent(token)}`
+        : '';
+    const source = new EventSource(`${ROOT_API}/orders/stream${query}`, {
+      withCredentials: true,
+    });
+
+    const handleTyped = (raw: MessageEvent) => {
+      try {
+        const parsed = JSON.parse(raw.data) as OrderRealtimeSseEvent;
+        if (parsed.type === 'order.created' || parsed.type === 'order.updated') {
+          onEvent(parsed);
+        }
+      } catch {
+        // Ignore non-JSON payloads
+      }
+    };
+
+    source.addEventListener('order.created', handleTyped);
+    source.addEventListener('order.updated', handleTyped);
+    source.onmessage = handleTyped;
+    source.onerror = (err) => {
+      onError?.(err);
+    };
+
+    return () => {
+      source.close();
+    };
   },
 
   // Feedback
   async getFeedback(restaurantId: number | string = 1): Promise<Feedback[]> {
+    if (isDemoSession()) {
+      return getLocal<Feedback[]>('feedback', DEFAULT_FEEDBACK);
+    }
     try {
-      const res = await axios.get(`${API_BASE}/getFeedback/${restaurantId}`, { timeout: 2500 });
-      if (res.data?.data && Array.isArray(res.data.data) && res.data.data.length > 0) {
+      const res = await axios.get(
+        `${API_BASE}/getFeedback/${restaurantId}`,
+        authConfig(3500),
+      );
+      if (Array.isArray(res.data?.data)) {
         return res.data.data;
       }
     } catch {
-      // Fallback to local store
+      // ignore
     }
-    return getLocal<Feedback[]>('feedback', DEFAULT_FEEDBACK);
+    return [];
   },
 
   async submitFeedback(
@@ -326,19 +350,22 @@ export const api = {
       createdAt: new Date().toISOString(),
     };
 
-    try {
-      await axios.post(`${API_BASE}/feedback/${restaurantId}`, payload, { timeout: 3000 });
-    } catch {
-      console.log('Feedback saved in store (backend offline or demo mode)');
+    if (isDemoSession()) {
+      const updated = [newFeedback, ...getLocal<Feedback[]>('feedback', DEFAULT_FEEDBACK)];
+      setLocal('feedback', updated);
+      return newFeedback;
     }
 
-    const current = getLocal<Feedback[]>('feedback', DEFAULT_FEEDBACK);
-    const updated = [newFeedback, ...current];
-    setLocal('feedback', updated);
+    await axios.post(`${API_BASE}/feedback/${restaurantId}`, payload, {
+      timeout: 4000,
+    });
     return newFeedback;
   },
 
-  async replyToFeedback(feedbackId: number | string, replyText: string): Promise<boolean> {
+  async replyToFeedback(
+    feedbackId: number | string,
+    replyText: string,
+  ): Promise<boolean> {
     const current = getLocal<Feedback[]>('feedback', DEFAULT_FEEDBACK);
     const updated = current.map((f) =>
       String(f.id) === String(feedbackId) ? { ...f, reply: replyText } : f,
@@ -348,26 +375,29 @@ export const api = {
   },
 
   // Restaurant Profile
-  async getRestaurant(restaurantId: number | string = 1): Promise<Partial<RestaurantProfile>> {
-    try {
-      const res = await axios.get(`${API_BASE}/getRestaurant/${restaurantId}`, { timeout: 2500 });
-      if (res.data?.data) {
-        return res.data.data;
-      }
-    } catch {
-      // Fallback
+  async getRestaurant(
+    restaurantId: number | string = 1,
+  ): Promise<Partial<RestaurantProfile>> {
+    if (isDemoSession()) {
+      return {
+        id: Number(restaurantId) || 1,
+        restaurantName: 'Sunrise Bistro & Lounge',
+        address: '123 Lakeside Boulevard, Pokhara',
+        phoneNumber: '9800000000',
+        email: 'contact@sunrisebistro.com',
+        ownerName: 'Ram Sharma',
+        ownerPhoneNumber: '9811111111',
+        ownerEmail: 'ram@sunrisebistro.com',
+        policies: DEFAULT_POLICIES,
+        thread_id: 'demo-thread-pearson-01',
+      };
     }
-    return {
-      id: Number(restaurantId) || 1,
-      restaurantName: 'Sunrise Bistro & Lounge',
-      address: '123 Lakeside Boulevard, Pokhara',
-      phoneNumber: '9800000000',
-      email: 'contact@sunrisebistro.com',
-      ownerName: 'Ram Sharma',
-      ownerPhoneNumber: '9811111111',
-      ownerEmail: 'ram@sunrisebistro.com',
-      thread_id: 'demo-thread-pearson-01',
-    };
+
+    const res = await axios.get(
+      `${API_BASE}/getRestaurant/${restaurantId}`,
+      authConfig(3500),
+    );
+    return res.data?.data ?? {};
   },
 
   async updateRestaurant(
@@ -382,116 +412,300 @@ export const api = {
       ownerPhoneNumber?: string | number;
     },
   ): Promise<boolean> {
-    try {
-      await axios.post(`${API_BASE}/update-restro/${threadId}`, data, { timeout: 3500 });
-      return true;
-    } catch {
-      return true; // Still accept in UI
-    }
+    if (isDemoSession()) return true;
+    await axios.post(
+      `${API_BASE}/update-restro/${threadId}`,
+      data,
+      authConfig(4000),
+    );
+    return true;
   },
 
-  // WhatsApp
+  // WhatsApp & Single-QR Setup
   async getWhatsAppStatus(): Promise<WhatsAppStatus> {
     try {
-      const res = await axios.get(`${ROOT_API}/whatsapp/status`, { timeout: 2500 });
+      const res = await axios.get(`${ROOT_API}/whatsapp/status`, {
+        timeout: 3000,
+      });
+      const data = res.data;
+      const connected = Boolean(
+        data?.connected || data?.connection === 'open' || data?.bot?.connection === 'open',
+      );
       return {
-        receiverConnected: res.data?.receiver === 'open',
-        botConnected: res.data?.bot === 'open',
+        connection: data?.connection ?? (connected ? 'open' : 'connecting'),
+        connected,
+        registered: Boolean(data?.registered),
+        receiverConnected: connected,
+        botConnected: connected,
+        botId: data?.botId ?? null,
+        botJid: data?.botJid ?? null,
+        phoneNumber: data?.phoneNumber ?? null,
+        profileName: data?.profileName ?? null,
+        qrAvailable: Boolean(data?.qrAvailable),
+        setup: data?.setup,
       };
     } catch {
+      if (isDemoSession()) {
+        return {
+          connection: 'open',
+          connected: true,
+          registered: true,
+          receiverConnected: true,
+          botConnected: true,
+          botId: '9779800000000',
+        };
+      }
       return {
-        receiverConnected: true,
-        botConnected: true,
+        connection: 'closed',
+        connected: false,
+        registered: false,
+        receiverConnected: false,
+        botConnected: false,
       };
     }
   },
 
-  async getWhatsAppQr(role: 'receiver' | 'bot' = 'receiver'): Promise<string | null> {
+  async getWhatsAppQr(): Promise<BaileysQrPayload | null> {
     try {
-      const res = await axios.get(`${ROOT_API}/whatsapp/qr?role=${role}`, { timeout: 2500 });
-      return res.data?.qr || null;
+      const res = await axios.get<BaileysQrPayload>(`${ROOT_API}/whatsapp/qr`, {
+        timeout: 3000,
+      });
+      return res.data;
     } catch {
       return null;
     }
   },
 
   async pairWhatsApp(phone: string): Promise<string> {
-    try {
-      const res = await axios.post(`${ROOT_API}/whatsapp/pair`, { phone }, { timeout: 4000 });
-      return res.data?.code || 'PEARSON-7890';
-    } catch {
-      return `${Math.floor(1000 + Math.random() * 9000)}-${Math.floor(1000 + Math.random() * 9000)}`;
-    }
+    const res = await axios.post(
+      `${ROOT_API}/whatsapp/pair`,
+      { phone },
+      { timeout: 10000 },
+    );
+    return res.data?.code || '';
   },
 
   async sendWhatsAppMessage(phone: string, message: string): Promise<boolean> {
-    try {
-      await axios.post(`${ROOT_API}/whatsapp/send`, { phone, message }, { timeout: 3000 });
-      return true;
-    } catch {
-      return true;
+    if (isDemoSession()) return true;
+    await axios.post(
+      `${ROOT_API}/whatsapp/send`,
+      { phone, message },
+      authConfig(5000),
+    );
+    return true;
+  },
+
+  // Knowledge Base (Menu Items, Policies & Documents -> PostgreSQL + pgvector)
+  async getKnowledgeBase(): Promise<{
+    menuItems: MenuItem[];
+    documents: KnowledgeDocument[];
+    policies: string;
+    botId?: string;
+  }> {
+    if (isDemoSession()) {
+      return {
+        menuItems: getLocal<MenuItem[]>('menu', DEFAULT_MENU),
+        documents: getLocal<KnowledgeDocument[]>('documents', DEFAULT_DOCUMENTS),
+        policies: getLocal<string>('policies', DEFAULT_POLICIES),
+        botId: '9779800000000',
+      };
     }
+
+    const res = await axios.get(`${ROOT_API}/knowledge`, authConfig(5000));
+    const data = res.data?.data ?? {};
+    const docs: KnowledgeDocument[] = Array.isArray(data.documents)
+      ? data.documents.map((d: any) => ({
+          id: d.id,
+          name: d.title,
+          title: d.title,
+          size: d.fileSize || '—',
+          type: d.docType || 'PDF',
+          uploadedAt: d.createdAt
+            ? new Date(d.createdAt).toLocaleDateString()
+            : 'Just now',
+          status: d.status || 'indexed',
+          chunksIndexed: d.chunksIndexed ?? 0,
+        }))
+      : [];
+
+    return {
+      menuItems: Array.isArray(data.menuItems) ? data.menuItems : [],
+      documents: docs,
+      policies: data.policies ?? '',
+      botId: data.botId,
+    };
   },
 
-  // Menu items
-  getMenuItems(): MenuItem[] {
-    return getLocal<MenuItem[]>('menu', DEFAULT_MENU);
+  async createMenuItem(input: {
+    name: string;
+    category: string;
+    price: number;
+    description: string;
+    available: boolean;
+  }): Promise<{ item: MenuItem; ragSynced: boolean }> {
+    if (isDemoSession()) {
+      const item: MenuItem = { id: `m-${Date.now()}`, ...input };
+      const updated = [item, ...getLocal<MenuItem[]>('menu', DEFAULT_MENU)];
+      setLocal('menu', updated);
+      return { item, ragSynced: true };
+    }
+
+    const res = await axios.post(
+      `${ROOT_API}/knowledge/menu-items`,
+      input,
+      authConfig(20000),
+    );
+    return { item: res.data.data, ragSynced: Boolean(res.data?.ragSynced) };
   },
 
-  saveMenuItems(items: MenuItem[]): void {
-    setLocal('menu', items);
+  async updateMenuItem(
+    id: number | string,
+    patch: Partial<{
+      name: string;
+      category: string;
+      price: number;
+      description: string;
+      available: boolean;
+    }>,
+  ): Promise<{ item: MenuItem; ragSynced: boolean }> {
+    if (isDemoSession()) {
+      const current = getLocal<MenuItem[]>('menu', DEFAULT_MENU);
+      let updatedItem: MenuItem | undefined;
+      const next = current.map((m) => {
+        if (String(m.id) === String(id)) {
+          updatedItem = { ...m, ...patch };
+          return updatedItem;
+        }
+        return m;
+      });
+      setLocal('menu', next);
+      return { item: updatedItem ?? next[0], ragSynced: true };
+    }
+
+    const res = await axios.patch(
+      `${ROOT_API}/knowledge/menu-items/${id}`,
+      patch,
+      authConfig(20000),
+    );
+    return { item: res.data.data, ragSynced: Boolean(res.data?.ragSynced) };
   },
 
-  // Knowledge docs
-  getDocuments(): KnowledgeDocument[] {
-    return getLocal<KnowledgeDocument[]>('documents', DEFAULT_DOCUMENTS);
+  async deleteMenuItem(id: number | string): Promise<void> {
+    if (isDemoSession()) {
+      const current = getLocal<MenuItem[]>('menu', DEFAULT_MENU);
+      setLocal(
+        'menu',
+        current.filter((m) => String(m.id) !== String(id)),
+      );
+      return;
+    }
+
+    await axios.delete(
+      `${ROOT_API}/knowledge/menu-items/${id}`,
+      authConfig(20000),
+    );
   },
 
-  saveDocuments(docs: KnowledgeDocument[]): void {
-    setLocal('documents', docs);
+  async updatePolicies(policies: string): Promise<{ policies: string; ragSynced: boolean }> {
+    if (isDemoSession()) {
+      setLocal('policies', policies);
+      return { policies, ragSynced: true };
+    }
+
+    const res = await axios.put(
+      `${ROOT_API}/knowledge/policies`,
+      { policies },
+      authConfig(20000),
+    );
+    return {
+      policies: res.data?.data?.policies ?? policies,
+      ragSynced: Boolean(res.data?.ragSynced),
+    };
   },
 
-  async uploadMenu(
-    restaurantId: number | string,
-    restaurantName: string,
-    ownerName: string,
-    file: File,
-  ): Promise<void> {
+  async uploadKnowledgeDocument(file: File): Promise<KnowledgeDocument> {
+    if (isDemoSession()) {
+      const doc: KnowledgeDocument = {
+        id: `doc-${Date.now()}`,
+        name: file.name,
+        size: `${(file.size / (1024 * 1024)).toFixed(2)} MB`,
+        type: file.name.split('.').pop()?.toUpperCase() || 'FILE',
+        uploadedAt: 'Just now',
+        status: 'indexed',
+      };
+      setLocal('documents', [doc, ...getLocal<KnowledgeDocument[]>('documents', DEFAULT_DOCUMENTS)]);
+      return doc;
+    }
+
     const formData = new FormData();
-    formData.append('restaurant_id', String(restaurantId));
-    formData.append('restaurantName', restaurantName);
-    formData.append('ownerName', ownerName);
     formData.append('file', file);
+    const res = await axios.post(
+      `${ROOT_API}/knowledge/documents/upload`,
+      formData,
+      {
+        ...authConfig(120000),
+      },
+    );
+    const d = res.data?.data;
+    return {
+      id: d.id,
+      name: d.title,
+      title: d.title,
+      size: d.fileSize || '—',
+      type: d.docType || 'FILE',
+      uploadedAt: d.createdAt
+        ? new Date(d.createdAt).toLocaleDateString()
+        : 'Just now',
+      status: d.status || 'indexed',
+      chunksIndexed: d.chunksIndexed ?? 0,
+    };
+  },
 
-    const agentBaseUrl = import.meta.env.VITE_AGENT_API_BASE_URL || 'http://localhost:8000';
-    await axios.post(`${agentBaseUrl}/uploadmenu`, formData, {
-      timeout: 120000,
-    });
+  async deleteKnowledgeDocument(id: number | string): Promise<void> {
+    if (isDemoSession()) {
+      const current = getLocal<KnowledgeDocument[]>('documents', DEFAULT_DOCUMENTS);
+      setLocal(
+        'documents',
+        current.filter((d) => String(d.id) !== String(id)),
+      );
+      return;
+    }
+
+    await axios.delete(
+      `${ROOT_API}/knowledge/documents/${id}`,
+      authConfig(15000),
+    );
+  },
+
+  async syncKnowledgeBase(): Promise<boolean> {
+    if (isDemoSession()) return true;
+    const res = await axios.post(
+      `${ROOT_API}/knowledge/sync`,
+      {},
+      authConfig(20000),
+    );
+    return Boolean(res.data?.ragSynced);
   },
 
   // AI Chatbot
   async sendAssistantMessage(threadId: string, message: string): Promise<string> {
-    try {
-      const res = await axios.post(
-        `${API_BASE}/sendMessage/${threadId}`,
-        { message },
-        { timeout: 5000 },
-      );
-      if (res.data?.message) return res.data.message;
-    } catch {
-      // Fallback smart AI responses
+    if (!isDemoSession()) {
+      try {
+        const res = await axios.post(
+          `${API_BASE}/sendMessage/${threadId}`,
+          { message },
+          authConfig(60000),
+        );
+        if (res.data?.message) return res.data.message;
+      } catch {
+        // Fallback response below
+      }
     }
 
     const lower = message.toLowerCase();
     if (lower.includes('menu') || lower.includes('dish') || lower.includes('food')) {
-      return `Here are our current top dishes: Grilled Salmon Bowl ($22), Truffle Wagyu Burger ($19), Margherita Woodfired Pizza ($16), and Paneer Tikka ($14). All dishes are grounded in our indexed menu document.`;
+      return `Here are our top dishes: Grilled Salmon Bowl ($22), Truffle Wagyu Burger ($19), Margherita Woodfired Pizza ($16), and Paneer Tikka ($14).`;
     }
-    if (lower.includes('feedback') || lower.includes('rating') || lower.includes('review')) {
-      return `Our current customer satisfaction score is 4.9/5.0 across 128 orders! Recent diners particularly praised our WhatsApp voice ordering and dish freshness.`;
-    }
-    if (lower.includes('hours') || lower.includes('time') || lower.includes('open')) {
-      return `Sunrise Bistro is open Monday to Sunday from 10:00 AM to 11:00 PM. Pearson WhatsApp automated ordering is active 24/7 for scheduled deliveries!`;
-    }
-    return `Pearson AI: Received your query regarding "${message}". Our vector store and WhatsApp bot are synchronized and ready to assist your guests!`;
+    return `Pearson AI: Received your query regarding "${message}". Your pgvector knowledge base and WhatsApp bot are synchronized.`;
   },
 };

@@ -275,6 +275,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               const statusColors: Record<OrderStatus, { bg: string; text: string; label: string }> = {
                 pending: { bg: 'bg-amber-50 border-amber-200', text: 'text-amber-700', label: 'Pending' },
                 preparing: { bg: 'bg-blue-50 border-blue-200', text: 'text-blue-700', label: 'Preparing' },
+                ready: { bg: 'bg-teal-50 border-teal-200', text: 'text-teal-700', label: 'Ready' },
                 completed: { bg: 'bg-emerald-50 border-emerald-200', text: 'text-emerald-700', label: 'Done' },
                 cancelled: { bg: 'bg-rose-50 border-rose-200', text: 'text-rose-700', label: 'Cancelled' },
               };
@@ -321,6 +322,15 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                       </button>
                     )}
                     {order.orderStatus === 'preparing' && (
+                      <button
+                        onClick={() => void onUpdateOrderStatus(order.id, 'ready')}
+                        className="rounded bg-teal-100 p-1 text-teal-800 hover:bg-teal-200"
+                        title="Mark Ready"
+                      >
+                        <CheckCircle2 size={14} />
+                      </button>
+                    )}
+                    {order.orderStatus === 'ready' && (
                       <button
                         onClick={() => void onUpdateOrderStatus(order.id, 'completed')}
                         className="rounded bg-emerald-100 p-1 text-emerald-800 hover:bg-emerald-200"
