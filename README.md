@@ -1,66 +1,142 @@
-# Pearson — AI-Powered WhatsApp Restaurant Order & Fulfillment System
+<div align="center">
 
-Pearson is an event-driven, self-hosted restaurant ordering and operations platform that turns a standard WhatsApp account into an automated AI ordering assistant paired with a real-time fulfillment dashboard.
+# Pearson — AI-Powered WhatsApp Restaurant Order & Fulfillment Platform
+
+**Turn any WhatsApp account into an autonomous AI ordering concierge, backed by an event-driven Kafka + SSE fulfillment dashboard and multi-tenant pgvector RAG.**
+
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
+[![NestJS](https://img.shields.io/badge/NestJS-API_Gateway-E0234E?style=flat-square&logo=nestjs&logoColor=white)](https://nestjs.com/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-LangGraph_Agent-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL_15-pgvector-4169E1?style=flat-square&logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
+[![Apache Kafka](https://img.shields.io/badge/Apache_Kafka-3.7_KRaft-231F20?style=flat-square&logo=apachekafka&logoColor=white)](https://kafka.apache.org/)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
+
+</div>
 
 ---
 
-## Demo Video
+## Overview
 
-> **Watch the full end-to-end walkthrough** (Single-QR setup, auto-provisioning, knowledge base updates, automated WhatsApp ordering, and live dashboard fulfillment):
+**Pearson** is a full-stack, multi-tenant restaurant automation platform built as a **Turborepo + pnpm** monorepo. Customers message a restaurant's WhatsApp number naturally—asking about ingredients, allergens, or placing orders—while a stateful **LangGraph** agent queries the restaurant's **pgvector** knowledge base, validates structured orders, and streams live fulfillment updates over **Apache Kafka** and **Server-Sent Events (SSE)** to a React + TypeScript operations dashboard.
 
-[![Pearson End-to-End Demo](https://img.shields.io/badge/▶_Watch_Demo_Video-GitHub_Repository-2ea44f?style=for-the-badge)](./docs/demo.mp4)
+### Demo Walkthrough
 
-<!-- 
-  TIP FOR GITHUB:
-  1. Place your screen recording in `docs/demo.mp4` (or drag-and-drop the `.mp4` directly into the GitHub README web editor to generate a native inline player URL).
-  2. Replace the link above with the generated `https://github.com/user-attachments/assets/...` URL so GitHub renders an embedded video player directly on the page.
--->
+> End-to-end walkthrough: single-QR WhatsApp linking, zero-touch tenant provisioning, PDF/image menu RAG indexing, automated WhatsApp ordering, and live kitchen fulfillment.
+
+[![Pearson End-to-End Demo](https://img.shields.io/badge/▶_Watch_Demo_Video-GitHub_Repository-10B981?style=for-the-badge)](./docs/demo.mp4)
 
 ---
 
 ## System Architecture
 
-```text
-Customer (WhatsApp)
-       │
-       ▼
-Baileys WhatsApp Client (apps/api)
-       │  (forwards message + bot_id)
-       ▼
-LangGraph + RAG Agent (services/agent) ◄──► Pinecone / Vector Knowledge Base
-       │  (intent classification & tool calls)
-       ▼
-Apache Kafka Event Bus
-       │  (order.created, bot.provisioned, status updates)
-       ▼
-NestJS Core API (apps/api) ◄──► PostgreSQL + Drizzle ORM
-       │  (REST + SSE real-time stream)
-       ▼
-React Fulfillment Dashboard (apps/web)
-       │
-       ▼
-Core ComponentsService / PackagePathStackResponsibilityCore API & WhatsApp Gatewayapps/apiNestJS, Baileys, Drizzle ORM, KafkaWhatsApp session management, auto-provisioning, JWT auth, order & restaurant REST/SSE APIsFulfillment Dashboardapps/webReact, Vite, TypeScriptAdmin login, knowledge base & menu management, real-time order board, customer feedbackAI Agent & RAG Engineservices/agentPython, LangGraph, FastAPI, PydanticNatural language menu Q&A, intent routing, and structured order creationDatabase Layerpackages/databasePostgreSQL, Drizzle ORMShared schemas, migrations, and multi-tenant restaurant/order persistenceHow It Works (End-to-End Flow)Automated Environment & Container Boot (scripts/start.sh)Verifies docker and curl, provisions persistent Docker volumes (pearson_postgres_data, pearson_baileys_auth), and initializes .env (prompting interactively for GOOGLE_API_KEY and PINECONE_API_KEY if missing).Starts postgres, kafka, agent, api, and web via Docker Compose, waits for service health checks, and applies Drizzle database migrations (pnpm run db:migrate).One-Time WhatsApp Link & Auto-Provisioningstart.sh polls GET /whatsapp/status. If a session is already registered in pearson_baileys_auth, it reconnects silently without prompting for a QR code.On first boot, it prints a single QR scan prompt in the terminal (and serves the QR at http://localhost:5173/setup via GET /whatsapp/qr).Once scanned, BaileysService triggers AuthService.provisionForBot(), creating the restaurant tenant, generating a unique username and temporary password, emitting Kafka provisioning events, and sending the login credentials directly to the linked WhatsApp account as a self-message.Admin Login & Knowledge Base SetupAdmins sign in at http://localhost:5173 using the generated credentials (POST /auth/login).Updating restaurant details, menu items, and policies (POST /hotel/update-restro/:thread_id) syncs the knowledge base used by the AI agent.Automated Customer Ordering & Real-Time FulfillmentIncoming WhatsApp messages are routed to the Python LangGraph agent (AGENT_URL/agent/message), which answers menu inquiries and dispatches validated orders (POST /hotel/order/:restaurantId).Orders persist in PostgreSQL, publish events over Kafka, and stream live to the React dashboard via Server-Sent Events (SSE) for status updates (POST /hotel/updateOrderStatus/:order_id).Quick StartPrerequisitesDocker & Docker ComposecurlValid Google Gemini API Key and Pinecone API KeyLaunch the StackBashgit clone [https://github.com/kcprabin/Pearson.git](https://github.com/kcprabin/Pearson.git)
+```mermaid
+flowchart LR
+    WA["Customer (WhatsApp)"] <-->|Baileys WebSocket| API["NestJS Core API (apps/api)"]
+    API <-->|REST / Tool Calls| AGENT["FastAPI + LangGraph Agent (services/agent)"]
+    AGENT <-->|Embeddings & Similarity Search| PGV[("PostgreSQL 15 + pgvector")]
+    API <-->|Drizzle ORM| PGV
+    API -->|order.created / knowledge.updated| KAFKA["Apache Kafka (KRaft)"]
+    KAFKA -->|Consumer Sync| AGENT
+    KAFKA -->|SSE Live Stream| WEB["React Fulfillment Dashboard (apps/web)"]
+    API <-->|REST + Auth| WEB
+```
 
-for windows (PowerShell):
-use git bash or WSL to run the following commands:
+### Key Engineering Highlights
+
+- **Event-Driven Real-Time Fulfillment (`Kafka` + `SSE`)**: Order creation and status transitions (`pending` → `preparing` → `ready` → `completed`) publish events through Apache Kafka (`3.7.0` KRaft) and stream to the dashboard in real time via Server-Sent Events with automatic reconnect & sync.
+- **Stateful LangGraph Agent + Multi-Tenant `pgvector` RAG**: Powered by Gemini embeddings (`gemini-embedding-001`, 768-dim) and `PGVector` with strict `bot_id` / `restaurant_id` metadata scoping, plus PostgreSQL checkpointing (`langgraph-checkpoint-postgres`) for persistent multi-turn conversations.
+- **Resilient Multimodal Document Ingestion Pipeline**: Supports `.pdf`, `.png`, `.jpg`, `.jpeg`, `.csv`, `.txt`, `.md`, and `.json` uploads via **Docling**, with automatic fallbacks to **pypdf** (digital PDFs) and **RapidOCR** (`rapidocr-onnxruntime`, for photos and scanned image-only PDFs) before markdown-header & recursive chunking.
+- **Zero-Touch WhatsApp Auto-Provisioning**: Scanning a single Baileys QR code automatically provisions the restaurant tenant in PostgreSQL, generates admin credentials, emits Kafka provisioning events, and delivers login details directly to the linked WhatsApp account.
+- **SaaS-Grade Operations Dashboard ("Obsidian & Emerald" Theme)**:
+  1. **Overview**: Live KPI strip (Active Orders, Today's Revenue, Avg. Prep Time, AI Resolution Rate), progressive order queue, and real-time WhatsApp & Kafka activity ticker.
+  2. **Admin AI Copilot**: Conversational LangGraph assistant with Markdown/table rendering, quick prompt chips, session history, and active DB/RAG tool visibility.
+  3. **Customer Feedback**: Sentiment breakdown bar, rating filters (`Needs Attention ≤ 3★`, `5★ Highlights`), WhatsApp transcript drawer, and inline WhatsApp reply.
+  4. **Restaurant Settings**: General & operating hours, drag-and-drop RAG knowledge base & live dish stock toggles, Baileys QR/bot automation config, and admin password rotation.
+
+---
+
+## Monorepo Structure
+
+| Service / Package | Path | Stack | Responsibility |
+| --- | --- | --- | --- |
+| **Core API & WhatsApp Gateway** | [`apps/api`](apps/api) | NestJS, Baileys, Drizzle ORM, KafkaJS | WhatsApp session lifecycle, tenant auto-provisioning, JWT/cookie auth, order & knowledge REST/SSE APIs |
+| **Admin & Fulfillment Dashboard** | [`apps/web`](apps/web) | React 19, Vite, TypeScript, Tailwind CSS v4 | Light/Dark SaaS UI for live order fulfillment, AI Copilot, feedback management, and RAG settings |
+| **AI Agent & RAG Engine** | [`services/agent`](services/agent) | Python 3.12, FastAPI, LangGraph, Docling, pgvector | Intent routing, tool-calling, multimodal document ingestion, and Kafka knowledge synchronization |
+| **Shared Database Layer** | [`packages/database`](packages/database) | PostgreSQL 15, Drizzle ORM | Shared relational schemas, migrations, and multi-tenant persistence |
+
+---
+
+## Quick Start (Docker Compose)
+
+### Prerequisites
+- **Docker** & **Docker Compose**
+- **curl**
+- A valid **Google Gemini API Key** (`GOOGLE_API_KEY`)
+
+### 1. Clone & Boot the Stack
+
+```bash
+git clone https://github.com/kcprabin/Pearson.git
 cd Pearson
 chmod +x scripts/start.sh
 ./scripts/start.sh
+```
 
-for Mac/Linux:
-cd Pearson
-chmod +x scripts/start.sh
-./scripts/start.sh
-Enter your GOOGLE_API_KEY  when prompted on first run.Scan the WhatsApp QR code displayed in the terminal (or open http://localhost:5173/setup).Check your WhatsApp Message Yourself chat (or terminal output) for your auto-generated dashboard username and password.Open http://localhost:5173, log in, and configure your restaurant menu/knowledge base.API ReferenceAuthentication (/auth)MethodEndpointAuthDescriptionPOST/auth/loginPublicAuthenticates admin credentials and sets session cookie/tokenGET/auth/profileCookie / BearerValidates active session and returns restaurant profilePOST/auth/logoutCookie / BearerClears session cookie and local auth statePOST/auth/change-passwordJWT GuardUpdates the temporary auto-generated passwordWhatsApp Gateway (/whatsapp)MethodEndpointDescriptionGET/whatsapp/statusReturns { connected, registered } session statusGET/whatsapp/qrReturns the active QR code payload for initial linkingRestaurant, Orders & Agent (/hotel)MethodEndpointDescriptionGET/hotel/getRestaurant/:restaurant_idFetch restaurant profile and configurationPOST/hotel/update-restro/:thread_idUpdate restaurant details and knowledge base contextPOST/hotel/sendMessage/:thread_idForward dashboard chat messages to the LangGraph agentPOST/hotel/order/:restaurantIdCreate a new customer orderGET/hotel/getOrders/:restaurant_idRetrieve restaurant ordersPOST/hotel/updateOrderStatus/:order_idUpdate order fulfillment statusPOST/hotel/feedback/:restaurant_idSubmit customer feedbackGET/hotel/getFeedback/:restaurant_idList customer feedback for the restaurantDevelopment & TestingBash# Install workspace dependencies
+> **Windows users:** Run the commands above inside **Git Bash** or **WSL**.
+
+On first run, `scripts/start.sh`:
+1. Creates persistent Docker volumes (`pearson_postgres_data`, `pearson_baileys_auth`) and initializes `.env` (prompting for `GOOGLE_API_KEY` if missing).
+2. Builds and starts `postgres` (`pgvector:pg15`), `kafka` (`apache/kafka:3.7.0`), `agent`, `api`, and `web`.
+3. Waits for health checks, runs Drizzle migrations, and displays the WhatsApp QR prompt.
+
+### 2. Link WhatsApp & Log In
+1. Scan the QR code in your terminal (or open `http://localhost:5173/setup`).
+2. Check your **WhatsApp "Message Yourself"** chat (or terminal output) for your auto-generated admin username and temporary password.
+3. Open `http://localhost:5173`, sign in, upload your menu under **Restaurant Settings → Menu & RAG Knowledge Base**, and start taking WhatsApp orders.
+
+---
+
+## Local Development & Testing
+
+```bash
+# Install workspace dependencies
 pnpm install
 
 # Build shared database package
 pnpm --filter @Pearson/database build
 
-# Run API & Web unit tests
+# Run unit tests
 pnpm --filter api test
 pnpm --filter web test
 
-# Production builds
+# Type-check & production builds
+pnpm --filter web exec tsc -b
 pnpm --filter api build
 pnpm --filter web build
+```
+
+---
+
+## Core API Reference
+
+| Domain | Method | Endpoint | Description |
+| --- | --- | --- | --- |
+| **Auth** | `POST` | `/auth/login` | Authenticate admin credentials and issue JWT/session cookie |
+| **Auth** | `GET` | `/auth/profile` | Validate active session and return restaurant profile |
+| **Auth** | `POST` | `/auth/change-password` | Rotate the auto-generated admin password |
+| **Auth** | `POST` | `/auth/logout` | Clear session cookie and auth state |
+| **WhatsApp** | `GET` | `/whatsapp/status` | Return `{ connected, registered }` Baileys session state |
+| **WhatsApp** | `GET` | `/whatsapp/qr` | Fetch active QR payload for linking WhatsApp |
+| **Orders & Hotel** | `GET` | `/hotel/getRestaurant/:restaurant_id` | Fetch restaurant profile and operating configuration |
+| **Orders & Hotel** | `GET` | `/hotel/getOrders/:restaurant_id` | Retrieve restaurant order queue |
+| **Orders & Hotel** | `POST` | `/hotel/updateOrderStatus/:order_id` | Transition order status (`pending` → `preparing` → `ready` → `completed`) |
+| **Orders & Hotel** | `POST` | `/hotel/sendMessage/:thread_id` | Forward Admin Copilot prompts to the LangGraph agent |
+| **Knowledge & RAG** | `POST` | `/knowledge/documents/upload` | Upload PDF/image/text menu docs for `pgvector` indexing |
+| **Agent Service** | `POST` | `/rag/ingest-file` | FastAPI endpoint that extracts, chunks, and embeds documents into `pgvector` |
+
+---
+
+<div align="center">
+Built by <a href="https://github.com/kcprabin">Prabin K.C.</a>
+</div>
