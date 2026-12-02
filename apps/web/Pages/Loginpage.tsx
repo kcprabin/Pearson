@@ -2,7 +2,8 @@ import React, { useState } from "react";
 import { AxiosError } from "axios";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Eye, EyeOff, QrCode } from "lucide-react";
+import { Eye, EyeOff, Mail, QrCode } from "lucide-react";
+import { FaGithub } from "react-icons/fa";
 
 import { useAuth } from "../Contexts/Authcontext";
 
@@ -53,11 +54,6 @@ const Loginpage = () => {
       const err = error as AxiosError<{ message: string }>;
       setError(err.response?.data?.message || "Invalid username or password.");
     }
-  };
-
-  const handleDemoLogin = () => {
-    auth.loginAsDemo();
-    navigateto("/dashboard");
   };
 
   return (
@@ -140,15 +136,34 @@ const Loginpage = () => {
             <QrCode size={14} />
             <span>Need to link WhatsApp? Open /setup</span>
           </Link>
-
-          <button
-            type="button"
-            onClick={handleDemoLogin}
-            className="w-full py-2 border border-slate-300 text-slate-800 rounded-lg text-xs font-semibold hover:bg-slate-50 cursor-pointer flex items-center justify-center gap-1.5"
-          >
-            <span>Explore with Offline Demo Restaurant</span>
-          </button>
         </form>
+
+        <div className="mt-6 pt-5 border-t border-slate-200 text-center space-y-2">
+          <p className="text-xs font-semibold text-slate-700">
+            Owned &amp; managed by Team Pearson
+          </p>
+          <p className="text-xs text-slate-500">
+            Open source &mdash; free to use and modify.
+          </p>
+          <div className="pt-1 flex flex-col items-center gap-1.5 text-xs text-slate-600">
+            <a
+              href="mailto:kcprabin2063@gmail.com"
+              className="inline-flex items-center gap-1.5 hover:text-[#113b3a] transition-colors"
+            >
+              <Mail size={13} />
+              <span>Contact &amp; Opportunities: kcprabin2063@gmail.com</span>
+            </a>
+            <a
+              href="https://github.com/kcprabin"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 hover:text-[#113b3a] transition-colors"
+            >
+              <FaGithub size={13} />
+              <span>github.com/kcprabin</span>
+            </a>
+          </div>
+        </div>
       </motion.div>
     </div>
   );
