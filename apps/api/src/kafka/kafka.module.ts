@@ -1,8 +1,12 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
+import { DiscoveryModule } from '@nestjs/core';
 import { KafkaService } from './kafka.service.js';
+import { KafkaConsumerService } from './kafka-consumer.service.js';
 
+@Global()
 @Module({
-    providers: [KafkaService],
-    exports: [KafkaService],
+  imports: [DiscoveryModule],
+  providers: [KafkaService, KafkaConsumerService],
+  exports: [KafkaService, KafkaConsumerService],
 })
 export class KafkaModule {}

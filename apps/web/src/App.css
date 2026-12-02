@@ -1,5 +1,6 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root { font-family: 'DM Sans', sans-serif; color: #172121; background: #f5f7f5; font-synthesis: none; }
 * { box-sizing: border-box; }

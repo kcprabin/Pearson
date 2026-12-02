@@ -1,99 +1,30 @@
-import { Controller, Post, Body, Param, Res, Req, Get, UnauthorizedException } from '@nestjs/common';
-import type { Request } from 'express';
-import jsonwebtoken from 'jsonwebtoken';
 import {
-  CheckUserDto,
-  FirstLOginDto,
-  UpdateRestroDto,
-  LoginDto,
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+} from '@nestjs/common';
+import {
   feedbackDto,
-  orderByUserDto
+  orderByUserDto,
+  UpdateRestroDto,
 } from './dto/createrestro.dto.js';
 import { HotelService } from './hotel.service.js';
-import type { Response } from 'express';
 
 @Controller('hotel')
 export class HotelController {
   constructor(private readonly hotelService: HotelService) {}
-
-  @Post('first-login')
-  async firstLogin(@Body() firstLoginDto: FirstLOginDto) {
-    return this.hotelService.firstLogin(firstLoginDto);
-  }
 
   @Post('update-restro/:thread_id')
   async updateRestro(
     @Param('thread_id') thread_id: string,
     @Body() updateRestroDto: Omit<UpdateRestroDto, 'thread_id'>,
   ) {
-    console.log(
-      `[HotelController] POST /hotel/update-restro/${thread_id}`,
-      updateRestroDto,
-    );
     return this.hotelService.updateRestro({
       ...updateRestroDto,
       thread_id,
     });
-  }
-
-  @Post('generatepassword')
-  async generatePassword(@Body() params: { username: string }) {
-    return this.hotelService.generatePassword(params);
-  }
-
-  @Post('checkuser')
-  async checkuser(@Body() params: CheckUserDto) {
-    return this.hotelService.checkUser(params.phoneNumber);
-  }
-
-  @Post('login')
-  async login(
-    @Body() params: LoginDto,
-    @Res({ passthrough: true }) res: Response,
-  ) {
-    return this.hotelService.login(params, res);
-  }
-
-  @Get('profile')
-  async profile(@Req() req: Request) {
-    const token: string | undefined =
-      req.cookies?.access_token ??
-      (req.headers.authorization?.startsWith('Bearer ')
-        ? req.headers.authorization.slice(7)
-        : undefined);
-
-    if (!token) {
-      throw new UnauthorizedException('No access token provided.');
-    }
-
-    try {
-      const decoded = jsonwebtoken.verify(
-        token,
-        process.env.JWT_SECRET ?? 'default_secret',
-      ) as {
-        thread_id: string;
-        restaurantName: string;
-        ownerName: string;
-      };
-
-      return {
-        statusCode: 200,
-        statusbar: 200,
-        message: 'Profile fetched successfully.',
-        data: {
-          thread_id: decoded.thread_id,
-          restaurantName: decoded.restaurantName,
-          ownerName: decoded.ownerName,
-        },
-      };
-    } catch {
-      throw new UnauthorizedException('Invalid or expired token.');
-    }
-  }
-
-  @Post('logout')
-  async logout(@Res({ passthrough: true }) res: Response) {
-    return this.hotelService.logout(res);
   }
 
   @Post('sendMessage/:thread_id')
@@ -122,10 +53,10 @@ export class HotelController {
     return this.hotelService.getFeedback(restaurant_id);
   }
 
-  @Post('Order/:restaurantId')
+  @Post('order/:restaurantId')
   async order(
     @Param('restaurantId') restaurantId: string,
-    @Body() body: orderByUserDto ,
+    @Body() body: orderByUserDto,
   ) {
     return this.hotelService.order(restaurantId, body);
   }
@@ -138,8 +69,8 @@ export class HotelController {
   @Post('updateOrderStatus/:order_id')
   async updateOrderStatus(
     @Param('order_id') order_id: string,
-    @Body() body: { status: string },
+    @Body() body: { status: string; reason?: string },
   ) {
-    return this.hotelService.updateOrderStatus(order_id, body.status);
+    return this.hotelService.updateOrderStatus(order_id, body.status, body.reason);
   }
 }

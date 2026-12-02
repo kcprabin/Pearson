@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Bot, Send, Sparkles, Check, HelpCircle } from 'lucide-react';
 import type { ChatMessage } from '../types/dashboard';
 
@@ -21,6 +21,7 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const nextIdRef = useRef(2);
 
   const suggestions = [
     'What are our top-selling dishes today?',
@@ -33,8 +34,9 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
     const query = textToSend || input;
     if (!query.trim() || loading) return;
 
+    const userMsgId = String(nextIdRef.current++);
     const userMsg: ChatMessage = {
-      id: String(Date.now()),
+      id: userMsgId,
       sender: 'user',
       text: query.trim(),
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -47,7 +49,7 @@ export const AssistantTab: React.FC<AssistantTabProps> = ({
     try {
       const reply = await onSendMessage(query.trim());
       const botMsg: ChatMessage = {
-        id: String(Date.now() + 1),
+        id: String(nextIdRef.current++),
         sender: 'assistant',
         text: reply,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),

@@ -1,8 +1,13 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { useAuth } from '../Contexts/Authcontext';
 import { api } from '../services/api';
+import {
+  mergeOrders,
+  upsertOrder,
+  type RealtimeConnectionStatus,
+} from '../services/realtime';
 import type {
   Order,
   Feedback,
@@ -27,53 +32,115 @@ import { FeedbackModal } from '../Components/FeedbackModal';
 
 const Dashboard: React.FC = () => {
   const auth = useAuth();
-  const restaurantName = auth?.user?.name || auth?.user?.Name || 'Sunrise Bistro & Lounge';
+  const restaurantName = auth?.user?.name || auth?.user?.Name || 'Pearson Restaurant';
   const restaurantId = auth?.user?.restaurantId || auth?.user?.id || 1;
+  const botId = auth?.user?.botId;
   const threadId = auth?.user?.threadId || auth?.user?.hotelId || 'demo-thread-pearson-01';
 
   const [currentView, setCurrentView] = useState<DashboardView>('overview');
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  // Data states
   const [orders, setOrders] = useState<Order[]>([]);
   const [feedback, setFeedback] = useState<Feedback[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
+  const [policies, setPolicies] = useState<string>('');
   const [whatsAppStatus, setWhatsAppStatus] = useState<WhatsAppStatus>({
-    receiverConnected: true,
-    botConnected: true,
+    receiverConnected: false,
+    botConnected: false,
   });
+  const [realtimeStatus, setRealtimeStatus] =
+    useState<RealtimeConnectionStatus>('connecting');
+  const realtimeStatusRef = useRef<RealtimeConnectionStatus>('connecting');
 
-  // Modals
   const [orderModalOpen, setOrderModalOpen] = useState(false);
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
 
-  // Initial data loading
-  const loadInitialData = useCallback(async () => {
+  const syncOrders = useCallback(async () => {
     try {
-      const [fetchedOrders, fetchedFeedback, fetchedWhatsApp] = await Promise.all([
-        api.getOrders(restaurantId),
-        api.getFeedback(restaurantId),
-        api.getWhatsAppStatus(),
-      ]);
-      setOrders(fetchedOrders);
-      setFeedback(fetchedFeedback);
-      setWhatsAppStatus(fetchedWhatsApp);
-      setMenuItems(api.getMenuItems());
-      setDocuments(api.getDocuments());
+      const fetchedOrders = await api.getOrders(restaurantId);
+      setOrders((prev) => mergeOrders(prev, fetchedOrders));
     } catch (e) {
-      console.log('Error initializing dashboard data:', e);
+      console.log('Error syncing orders:', e);
     }
   }, [restaurantId]);
 
   useEffect(() => {
-    loadInitialData();
-  }, [loadInitialData]);
+    let active = true;
 
-  // Derived Metrics
+    const init = async () => {
+      try {
+        const [fetchedOrders, fetchedFeedback, fetchedWhatsApp, knowledge] =
+          await Promise.all([
+            api.getOrders(restaurantId),
+            api.getFeedback(restaurantId),
+            api.getWhatsAppStatus(),
+            api.getKnowledgeBase(),
+          ]);
+        if (!active) return;
+        setOrders((prev) => mergeOrders(prev, fetchedOrders));
+        setFeedback(fetchedFeedback);
+        setWhatsAppStatus(fetchedWhatsApp);
+        setMenuItems(knowledge.menuItems);
+        setDocuments(knowledge.documents);
+        setPolicies(knowledge.policies);
+      } catch (e) {
+        console.log('Error initializing dashboard data:', e);
+      }
+    };
+
+    void init();
+    return () => {
+      active = false;
+    };
+  }, [restaurantId]);
+
+  // Real-time SSE subscription for Kafka -> NestJS order events + fallback sync
+  useEffect(() => {
+    const unsubscribe = api.subscribeOrdersStream(
+      (event) => {
+        if (!event.order) return;
+        const incoming = event.order as Order;
+        setOrders((prev) => upsertOrder(prev, incoming));
+      },
+      {
+        onStatusChange: (status) => {
+          realtimeStatusRef.current = status;
+          setRealtimeStatus(status);
+        },
+        onReconnect: () => {
+          void syncOrders();
+        },
+      },
+    );
+
+    const statusPollTimer = setInterval(() => {
+      void api.getWhatsAppStatus().then(setWhatsAppStatus).catch(() => {});
+      if (
+        realtimeStatusRef.current === 'reconnecting' ||
+        realtimeStatusRef.current === 'offline'
+      ) {
+        void syncOrders();
+      }
+    }, 10000);
+
+    return () => {
+      unsubscribe();
+      clearInterval(statusPollTimer);
+    };
+  }, [restaurantId, botId, syncOrders]);
+
   const metrics: DashboardMetrics = useMemo(() => {
-    const totalRev = orders.reduce((sum, o) => (o.orderStatus !== 'cancelled' ? sum + o.price : sum), 0);
-    const active = orders.filter((o) => o.orderStatus === 'pending' || o.orderStatus === 'in_progress').length;
+    const totalRev = orders.reduce(
+      (sum, o) => (o.orderStatus !== 'cancelled' ? sum + Number(o.price) : sum),
+      0,
+    );
+    const active = orders.filter(
+      (o) =>
+        o.orderStatus === 'pending' ||
+        o.orderStatus === 'preparing' ||
+        o.orderStatus === 'ready',
+    ).length;
     const completed = orders.filter((o) => o.orderStatus === 'completed').length;
 
     let avgRating = 5.0;
@@ -93,25 +160,38 @@ const Dashboard: React.FC = () => {
       ordersChange: 18,
       averageRating: avgRating,
       totalReviews: feedback.length,
-      positiveRatingRate: feedback.length > 0 ? Math.round((positiveCount / feedback.length) * 100) : 100,
-      whatsAppActive: whatsAppStatus.receiverConnected,
+      positiveRatingRate:
+        feedback.length > 0
+          ? Math.round((positiveCount / feedback.length) * 100)
+          : 100,
+      whatsAppActive: Boolean(
+        whatsAppStatus.connected || whatsAppStatus.receiverConnected,
+      ),
     };
   }, [orders, feedback, whatsAppStatus]);
 
-  // Handlers
-  const handleUpdateOrderStatus = async (orderId: number | string, status: OrderStatus) => {
+  const handleUpdateOrderStatus = async (
+    orderId: number | string,
+    status: OrderStatus,
+  ) => {
     await api.updateOrderStatus(orderId, status);
     setOrders((prev) =>
-      prev.map((o) => (String(o.id) === String(orderId) ? { ...o, orderStatus: status } : o)),
+      prev.map((o) =>
+        String(o.id) === String(orderId) ? { ...o, orderStatus: status } : o,
+      ),
     );
   };
 
-  const handleCreateOrder = async (orderData: { username: string; items: string[]; price: number }) => {
+  const handleCreateOrder = async (orderData: {
+    username: string;
+    items: string[];
+    price: number;
+  }) => {
     const created = await api.createOrder(restaurantId, {
       ...orderData,
       restaurantName,
     });
-    setOrders((prev) => [created, ...prev]);
+    setOrders((prev) => upsertOrder(prev, created));
   };
 
   const handleSubmitFeedback = async (item: {
@@ -127,10 +207,15 @@ const Dashboard: React.FC = () => {
     setFeedback((prev) => [created, ...prev]);
   };
 
-  const handleReplyToFeedback = async (feedbackId: number | string, replyText: string) => {
+  const handleReplyToFeedback = async (
+    feedbackId: number | string,
+    replyText: string,
+  ) => {
     await api.replyToFeedback(feedbackId, replyText);
     setFeedback((prev) =>
-      prev.map((f) => (String(f.id) === String(feedbackId) ? { ...f, reply: replyText } : f)),
+      prev.map((f) =>
+        String(f.id) === String(feedbackId) ? { ...f, reply: replyText } : f,
+      ),
     );
   };
 
@@ -148,7 +233,7 @@ const Dashboard: React.FC = () => {
     );
 
     const ordersTableData = orders.slice(0, 10).map((o) => [
-      `#${o.id}`,
+      o.orderCode || `#${o.id}`,
       o.username,
       o.items.join(', '),
       `$${o.price}`,
@@ -166,11 +251,12 @@ const Dashboard: React.FC = () => {
     doc.save(`${restaurantName.replace(/\s+/g, '_')}_Executive_Report.pdf`);
   };
 
-  const pendingOrdersCount = orders.filter((o) => o.orderStatus === 'pending').length;
+  const pendingOrdersCount = orders.filter(
+    (o) => o.orderStatus === 'pending',
+  ).length;
 
   return (
     <div className="app-shell">
-      {/* Sidebar */}
       <Sidebar
         currentView={currentView}
         onSelectView={setCurrentView}
@@ -180,7 +266,6 @@ const Dashboard: React.FC = () => {
         totalFeedbackCount={feedback.length}
       />
 
-      {/* Main Content Area */}
       <div className="main-content flex-1 min-w-0">
         <Topbar
           currentView={currentView}
@@ -188,7 +273,10 @@ const Dashboard: React.FC = () => {
           onOpenNewOrder={() => setOrderModalOpen(true)}
           onOpenFeedbackModal={() => setFeedbackModalOpen(true)}
           onExportReport={handleExportExecutiveReport}
-          whatsAppConnected={whatsAppStatus.receiverConnected}
+          whatsAppConnected={Boolean(
+            whatsAppStatus.connected || whatsAppStatus.receiverConnected,
+          )}
+          realtimeStatus={realtimeStatus}
         />
 
         <main className="page-content">
@@ -238,28 +326,37 @@ const Dashboard: React.FC = () => {
 
           {currentView === 'knowledge' && (
             <KnowledgeTab
+              botId={botId}
               documents={documents}
               menuItems={menuItems}
-              onAddDocument={(doc) => {
-                const next = [doc, ...documents];
-                setDocuments(next);
-                api.saveDocuments(next);
+              policies={policies}
+              onUploadDocument={async (file) => {
+                const doc = await api.uploadKnowledgeDocument(file);
+                setDocuments((prev) => [doc, ...prev]);
               }}
-              onDeleteDocument={(id) => {
-                const next = documents.filter((d) => d.id !== id);
-                setDocuments(next);
-                api.saveDocuments(next);
+              onDeleteDocument={async (id) => {
+                await api.deleteKnowledgeDocument(id);
+                setDocuments((prev) => prev.filter((d) => String(d.id) !== String(id)));
               }}
-              onAddMenuItem={(item) => {
-                const next = [item, ...menuItems];
-                setMenuItems(next);
-                api.saveMenuItems(next);
+              onCreateMenuItem={async (item) => {
+                const { item: created } = await api.createMenuItem(item);
+                setMenuItems((prev) => [created, ...prev]);
               }}
-              onDeleteMenuItem={(id) => {
-                const next = menuItems.filter((m) => m.id !== id);
-                setMenuItems(next);
-                api.saveMenuItems(next);
+              onUpdateMenuItem={async (id, patch) => {
+                const { item: updated } = await api.updateMenuItem(id, patch);
+                setMenuItems((prev) =>
+                  prev.map((m) => (String(m.id) === String(id) ? updated : m)),
+                );
               }}
+              onDeleteMenuItem={async (id) => {
+                await api.deleteMenuItem(id);
+                setMenuItems((prev) => prev.filter((m) => String(m.id) !== String(id)));
+              }}
+              onSavePolicies={async (nextPolicies) => {
+                const res = await api.updatePolicies(nextPolicies);
+                setPolicies(res.policies);
+              }}
+              onSyncKnowledge={() => api.syncKnowledgeBase()}
             />
           )}
 
@@ -278,12 +375,11 @@ const Dashboard: React.FC = () => {
         </main>
       </div>
 
-      {/* Modals */}
       <CreateOrderModal
         isOpen={orderModalOpen}
         onClose={() => setOrderModalOpen(false)}
         onSubmit={handleCreateOrder}
-        menuItems={menuItems}
+        menuItems={menuItems.filter((m) => m.available !== false)}
       />
 
       <FeedbackModal

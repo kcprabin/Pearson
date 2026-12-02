@@ -9,12 +9,17 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "dotenv>=0.9.9",
+    "docling-slim[format-pdf-docling]",
     "fastapi[standard]>=0.142.2",
     "kafka-python>=3.0.11",
     "langchain>=1.4.3",
     "langchain-core",
+    "langchain-docling",
     "langchain-google-genai>=4.4.2",
+    "langchain-huggingface",
     "langchain-openai>=1.7.2",
+    "langchain-postgres",
+    "langchain-text-splitters",
     "langgraph>=1.2.14",
     "langgraph-checkpoint-postgres>=3.2.0",
     "langsmith>=0.14.4",
@@ -22,9 +27,24 @@ dependencies = [
     "openai>=3.31.0",
     "pinecone>=10.2.0",
     "psycopg[binary]>=3.3.6",
+    "psycopg-pool",
     "pypdf>=6.21.4",
     "python-dotenv>=1.2.4",
+    "rapidocr-onnxruntime",
+    "requests",
+    "sentence-transformers",
+    "sqlalchemy",
+    "torch==2.6.0+cpu",
+    "torchvision==0.21.0+cpu",
 ]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
 
 [project.scripts]
 agent = "agent:main"

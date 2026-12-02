@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { HotelService } from './hotel.service.js';
-import { KafkaService } from '../kafka/kafka.service.js';
-import { BaileysService } from '../bailey/bailey.service.js';
+import { AuthService } from '../auth/auth.service.js';
+import { OrdersService } from '../orders/orders.service.js';
 import { DRIZZLE } from '../database/database.module.js';
 
 describe('HotelService', () => {
@@ -12,8 +12,8 @@ describe('HotelService', () => {
       providers: [
         HotelService,
         { provide: DRIZZLE, useValue: {} },
-        { provide: KafkaService, useValue: { sendMessage: vi.fn() } },
-        { provide: BaileysService, useValue: { sendToReceiver: vi.fn().mockResolvedValue(true) } },
+        { provide: AuthService, useValue: {} },
+        { provide: OrdersService, useValue: {} },
       ],
     }).compile();
 

@@ -1,93 +1,185 @@
 import {
   Inject,
   Injectable,
-  OnModuleInit,
   Logger,
+  OnModuleDestroy,
+  OnModuleInit,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { rm } from 'node:fs/promises';
+import {
+  KAFKA_TOPICS,
+  schema,
+  type AgentMessageResponsePayload,
+  type BaileysQrPayload,
+  type BaileysStatusPayload,
+  type BotReplyReadyEvent,
+  type IncomingWhatsAppMessagePayload,
+  type WhatsAppConnectionState,
+} from '@Pearson/database';
 import makeWASocket, {
-  useMultiFileAuthState,
   DisconnectReason,
-  WASocket,
-  WAMessage,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   jidNormalizedUser,
+  useMultiFileAuthState,
+  type WAMessage,
+  type WASocket,
 } from '@whiskeysockets/baileys';
-import pino from 'pino';
-import qrcode from 'qrcode-terminal';
-import QRCode from 'qrcode';
 import axios from 'axios';
-import { KafkaService } from '../kafka/kafka.service.js';
+import { eq } from 'drizzle-orm';
+import { rm } from 'node:fs/promises';
+import pino from 'pino';
+import QRCode from 'qrcode';
+import qrcode from 'qrcode-terminal';
+import { AuthService, type BotIdentityInput } from '../auth/auth.service.js';
 import { DRIZZLE } from '../database/database.module.js';
+import { EventPattern } from '../kafka/event-pattern.decorator.js';
 
-type WhatsAppRole = 'receiver' | 'bot';
-type ConnectionState = 'connecting' | 'open' | 'closed';
+const { restaurantsTable } = schema;
+
+export interface BotIdentity extends BotIdentityInput {}
+
+export function extractBotIdentity(user?: {
+  id?: string;
+  name?: string;
+}): BotIdentity | null {
+  if (!user?.id) {
+    return null;
+  }
+  const botJid = jidNormalizedUser(user.id);
+  const phoneNumber = botJid.split('@')[0]?.replace(/\D/g, '') ?? '';
+  const botId = phoneNumber || botJid;
+  const profileName = user.name?.trim() || undefined;
+  return { botId, botJid, phoneNumber, profileName };
+}
+
+export function isIgnoredRemoteJid(remoteJid?: string | null): boolean {
+  if (!remoteJid) {
+    return true;
+  }
+  const normalized = remoteJid.trim().toLowerCase();
+  return (
+    normalized === 'status@broadcast' ||
+    normalized.endsWith('@broadcast') ||
+    normalized.endsWith('@newsletter') ||
+    normalized.endsWith('@g.us')
+  );
+}
+
+export function extractMessageText(message: WAMessage): string | undefined {
+  const content = message.message;
+  if (!content) {
+    return undefined;
+  }
+
+  const rawText =
+    content.conversation ??
+    content.extendedTextMessage?.text ??
+    content.imageMessage?.caption ??
+    content.documentMessage?.caption ??
+    content.buttonsResponseMessage?.selectedDisplayText ??
+    content.listResponseMessage?.title;
+
+  const trimmed = rawText?.trim();
+  return trimmed ? trimmed : undefined;
+}
 
 @Injectable()
-export class BaileysService implements OnModuleInit {
+export class BaileysService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(BaileysService.name);
-  private readonly restaurantInfoRequestMessage =
-    'Hi! I am Pearson, your AI restaurant assistant. Before we add your menu, please send your restaurant details in this format:\n\nRestaurant name: Sunrise Cafe\nAddress: 123 Main Street, Kathmandu\nRestaurant phone number: 9800000000\nRestaurant email: hello@sunrisecafe.com\nOwner name: Ram Sharma\nOwner email: ram@sunrisecafe.com\nOwner phone number: 9811111111\n\nThis is demo data. Please replace it with your real restaurant details. After saving these details, I will ask you for your menu and help you manage orders.';
-  private readonly sockets = new Map<WhatsAppRole, WASocket>();
-  private readonly connectionStates = new Map<WhatsAppRole, ConnectionState>();
-  private readonly pairingReady = new Map<WhatsAppRole, boolean>();
-  private readonly latestQrs = new Map<WhatsAppRole, string>();
-  private readonly threadIdsByJid = new Map<string, string>();
-  private readonly pendingRestaurantInfoJids = new Set<string>();
-  private isPairing = false;
+  private socket: WASocket | null = null;
+  private connectionState: WhatsAppConnectionState = 'closed';
+  private pairingReady = false;
+  private latestQr: string | null = null;
+  private latestQrDataUrl: string | null = null;
+  private lastPrintedQr: string | null = null;
+  private botIdentity: BotIdentity | null = null;
+  private provisionedSummary: {
+    provisioned: boolean;
+    newlyCreated: boolean;
+    botId: string | null;
+    username: string | null;
+    restaurantName: string | null;
+  } = {
+    provisioned: false,
+    newlyCreated: false,
+    botId: null,
+    username: null,
+    restaurantName: null,
+  };
   private pairingRequest?: Promise<string>;
-  private readyMessagePublished = false;
-  private readonly reconnectTimers = new Map<WhatsAppRole, NodeJS.Timeout>();
-  private readonly reconnectAttempts = new Map<WhatsAppRole, number>();
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private reconnectAttempts = 0;
+  private isShuttingDown = false;
 
   constructor(
-    private readonly kafkaService: KafkaService,
     @Inject(DRIZZLE) private readonly database: any,
+    private readonly authService: AuthService,
   ) {}
 
-  onModuleInit() {
-    this.connectToWhatsApp('receiver').catch((error) => {
-      this.logger.error('Receiver WhatsApp connection setup failed.', error);
+  onModuleInit(): void {
+    if (
+      process.env.DISABLE_BAILEYS === 'true' ||
+      process.env.NODE_ENV === 'test'
+    ) {
+      return;
+    }
+    this.connectToWhatsApp().catch((error) => {
+      this.logger.error('WhatsApp Baileys initialization failed.', error);
     });
   }
 
-  private scheduleReconnect(role: WhatsAppRole) {
-    if (this.reconnectTimers.has(role)) {
-      return;
+  onModuleDestroy(): void {
+    this.isShuttingDown = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
-
-    const attempt = (this.reconnectAttempts.get(role) ?? 0) + 1;
-    this.reconnectAttempts.set(role, attempt);
-    const delayMs = Math.min(1000 * 2 ** Math.min(attempt - 1, 5), 30000);
-
-    this.logger.warn(
-      `[${role}] Scheduling WhatsApp reconnect attempt ${attempt} in ${delayMs}ms.`,
-    );
-    const timer = setTimeout(() => {
-      this.reconnectTimers.delete(role);
-      this.connectToWhatsApp(role).catch((error) => {
-        this.logger.error(`${role} WhatsApp reconnect failed.`, error);
-      });
-    }, delayMs);
-    this.reconnectTimers.set(role, timer);
   }
 
-  private async connectToWhatsApp(role: WhatsAppRole) {
-    const existingSocket = this.sockets.get(role);
-    const existingState = this.connectionStates.get(role);
-    if (existingSocket && existingState !== 'closed') {
+  private getAuthPath(): string {
+    return process.env.BAILEYS_AUTH_DIR || './auth_info_baileys';
+  }
+
+  private scheduleReconnect(): void {
+    if (
+      this.isShuttingDown ||
+      this.reconnectTimer ||
+      process.env.NODE_ENV === 'test'
+    ) {
       return;
     }
 
-    const authPath = `./auth_info_baileys_${role}`;
-    this.logger.log(`[${role}] Starting WhatsApp session with auth path ${authPath}.`);
+    this.reconnectAttempts += 1;
+    const delayMs = Math.min(
+      1000 * 2 ** Math.min(this.reconnectAttempts - 1, 5),
+      30000,
+    );
+    this.logger.warn(
+      `Scheduling WhatsApp reconnect attempt ${this.reconnectAttempts} in ${delayMs}ms.`,
+    );
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connectToWhatsApp().catch((error) => {
+        this.logger.error('WhatsApp reconnect failed.', error);
+      });
+    }, delayMs);
+  }
+
+  async connectToWhatsApp(): Promise<void> {
+    if (this.socket && this.connectionState !== 'closed') {
+      return;
+    }
+
+    const authPath = this.getAuthPath();
+    this.logger.log(`Starting WhatsApp session with auth path ${authPath}.`);
     let authState = await useMultiFileAuthState(authPath);
     if (!authState.state.creds.registered && authState.state.creds.pairingCode) {
-      this.logger.warn('Discarding an incomplete WhatsApp pairing session.');
+      this.logger.warn('Discarding incomplete WhatsApp pairing session.');
       await rm(authPath, { recursive: true, force: true });
       authState = await useMultiFileAuthState(authPath);
     }
+
     const { state, saveCreds } = authState;
     const { version } = await fetchLatestBaileysVersion();
 
@@ -95,323 +187,379 @@ export class BaileysService implements OnModuleInit {
       version,
       logger: pino({ level: 'silent' }),
       auth: state,
-      browser: ['Mac OS', 'Brave', '1.0.0'],
+      browser: ['Pearson', 'Chrome', '1.0.0'],
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 60000,
       keepAliveIntervalMs: 30000,
     });
-    this.sockets.set(role, socket);
-    this.connectionStates.set(role, 'connecting');
-    this.pairingReady.set(role, false);
-    this.latestQrs.delete(role);
+
+    this.socket = socket;
+    this.connectionState = 'connecting';
+    this.pairingReady = false;
+    this.latestQr = null;
+    this.latestQrDataUrl = null;
+
     this.logger.log(
-      `[${role}] Socket created. Registered: ${state.creds.registered}. Waiting for QR or connection.`,
+      `Socket created (registered=${Boolean(state.creds.registered)}). Waiting for connection.`,
     );
 
     socket.ev.on('creds.update', saveCreds);
 
-    if (role === 'bot') {
-      socket.ev.on('messages.upsert', async ({ messages, type }) => {
-        this.logger.log(
-          `[bot] messages.upsert received: type=${type}, count=${messages.length}.`,
-        );
+    socket.ev.on('messages.upsert', async ({ messages, type }) => {
+      if (type !== 'notify') {
+        return;
+      }
 
-        for (const message of messages) {
-          const remoteJid = message.key.remoteJid ?? 'unknown sender';
-          const messageContent = message.message;
-          const text =
-            messageContent?.conversation ??
-            messageContent?.extendedTextMessage?.text ??
-            undefined;
-
-          this.logger.log(
-            `[bot] WhatsApp message from ${remoteJid}: ${text ?? '[non-text message]'}`,
-          );
+      for (const message of messages) {
+        if (message.key.fromMe) {
+          continue;
         }
-
-        if (type !== 'notify') {
-          return;
+        if (isIgnoredRemoteJid(message.key.remoteJid)) {
+          continue;
         }
-
-        for (const message of messages) {
-          if (message.key.fromMe || !message.key.remoteJid) {
-            continue;
-          }
-
-          await this.forwardIncomingMessage(message);
-        }
-      });
-    }
+        await this.handleIncomingMessage(message);
+      }
+    });
 
     socket.ev.on('connection.update', async (update) => {
       const { connection, lastDisconnect, qr } = update;
-      this.logger.log(
-        `[${role}] Connection update: ${connection ?? 'pending'}; QR: ${qr ? 'received' : 'not received'}; registered: ${socket.authState.creds.registered}.`,
-      );
 
       if (qr && !socket.authState.creds.registered) {
-        this.pairingReady.set(role, true);
-        this.latestQrs.set(role, qr);
+        this.pairingReady = true;
+        this.latestQr = qr;
 
-        // Render QR at minimum scale with dim ANSI — small footprint, harder to scan from screen
-        const DIM = '\x1b[2m';
-        const RESET = '\x1b[0m';
-        QRCode.toString(qr, { type: 'terminal', small: true, scale: 1 })
-          .then((str: string) => {
-            process.stdout.write(DIM + str + RESET + '\n');
-          })
-          .catch(() => {
-            // fallback to qrcode-terminal if qrcode fails
-            qrcode.generate(qr, { small: true });
+        try {
+          this.latestQrDataUrl = await QRCode.toDataURL(qr, {
+            width: 320,
+            margin: 2,
           });
+        } catch {
+          this.latestQrDataUrl = null;
+        }
 
-        this.logger.log(
-          `[${role}] QR ready. Scan it from WhatsApp > Linked devices.`,
-        );
+        if (
+          qr !== this.lastPrintedQr &&
+          process.env.BAILEYS_SUPPRESS_LOG_QR !== 'true'
+        ) {
+          this.lastPrintedQr = qr;
+          QRCode.toString(qr, { type: 'terminal', small: true, scale: 1 })
+            .then((str: string) => {
+              process.stdout.write(`\n${str}\n`);
+            })
+            .catch(() => {
+              qrcode.generate(qr, { small: true });
+            });
+          this.logger.log(
+            'WhatsApp QR ready. Scan it once under WhatsApp > Linked Devices.',
+          );
+        }
       }
 
       if (connection === 'close') {
-        if (this.sockets.get(role) !== socket) {
+        if (this.socket !== socket) {
           return;
         }
-        this.connectionStates.set(role, 'closed');
-        this.pairingReady.set(role, false);
-        this.latestQrs.delete(role);
-        this.readyMessagePublished = false;
-        const disconnectError = lastDisconnect?.error as any;
+        this.connectionState = 'closed';
+        this.pairingReady = false;
+        this.latestQr = null;
+        this.latestQrDataUrl = null;
+        this.lastPrintedQr = null;
+        this.socket = null;
+
+        const disconnectError = lastDisconnect?.error as
+          | { output?: { statusCode?: number }; message?: string }
+          | undefined;
         const statusCode = disconnectError?.output?.statusCode;
         this.logger.warn(
-          `[${role}] WhatsApp connection closed${statusCode ? ` (${statusCode})` : ''}: ${disconnectError?.message ?? 'unknown reason'}`,
+          `WhatsApp connection closed${statusCode ? ` (${statusCode})` : ''}: ${disconnectError?.message ?? 'unknown reason'}`,
         );
-        if (this.sockets.get(role) === socket) {
-          this.sockets.delete(role);
-        }
+
         const incompletePairing = !socket.authState.creds.registered;
         const shouldReconnect =
           statusCode !== DisconnectReason.loggedOut &&
           statusCode !== DisconnectReason.connectionReplaced;
-        if (statusCode === DisconnectReason.loggedOut && incompletePairing) {
+
+        if (statusCode === DisconnectReason.loggedOut) {
           await rm(authPath, { recursive: true, force: true });
-        }
-        if (statusCode === DisconnectReason.connectionReplaced) {
+          this.botIdentity = null;
           this.logger.warn(
-            `[${role}] This WhatsApp session was replaced by another connection. Not reconnecting automatically. Stop or unlink the other session, then restart the API.`,
+            'WhatsApp session logged out. Auth state cleared; restart or scan QR to re-link.',
+          );
+          if (incompletePairing) {
+            this.scheduleReconnect();
+          }
+        } else if (statusCode === DisconnectReason.connectionReplaced) {
+          this.logger.warn(
+            'WhatsApp session replaced by another connection. Not reconnecting automatically.',
           );
         } else if (shouldReconnect) {
-          this.scheduleReconnect(role);
+          this.scheduleReconnect();
         }
       } else if (connection === 'open') {
-        this.connectionStates.set(role, 'open');
-        this.reconnectAttempts.delete(role);
-        this.pairingReady.set(role, false);
-        this.latestQrs.delete(role);
-        this.logger.log(`Connected to WhatsApp as ${role}.`);
+        this.connectionState = 'open';
+        this.reconnectAttempts = 0;
+        this.pairingReady = false;
+        this.latestQr = null;
+        this.latestQrDataUrl = null;
+        this.lastPrintedQr = null;
 
-        if (role === 'receiver') {
-          const botSocket = this.sockets.get('bot');
-          const botState = this.connectionStates.get('bot');
-          if (!botSocket || botState === 'closed') {
-            this.logger.log(
-              '[receiver] Receiver login complete. Starting the bot WhatsApp session now.',
-            );
-            this.connectToWhatsApp('bot').catch((error) => {
-              this.logger.error('Bot WhatsApp connection setup failed.', error);
-            });
-          }
-        } else {
-          await this.publishReadyToGoLive();
+        const identity = extractBotIdentity(socket.user);
+        if (!identity) {
+          this.logger.warn(
+            'WhatsApp connection open, but socket.user.id is unavailable.',
+          );
+          return;
         }
+
+        this.botIdentity = identity;
+        this.logger.log(
+          `Connected to WhatsApp (bot_id=${identity.botId}, jid=${identity.botJid}).`,
+        );
+
+        await this.onSessionOpen(identity);
       }
     });
   }
 
-  private async forwardIncomingMessage(message: WAMessage) {
-    const agent = process.env.AGENT_URL ?? 'http://localhost:8000';
+  async onSessionOpen(identity: BotIdentity): Promise<void> {
+    try {
+      const result = await this.authService.provisionForBot(identity);
+      this.provisionedSummary = {
+        provisioned: true,
+        newlyCreated: result.created,
+        botId: identity.botId,
+        username: result.restaurant.username,
+        restaurantName: result.restaurant.restaurantName,
+      };
+
+      if (result.created && result.credentials) {
+        const selfMessage = [
+          '🎉 *Pearson Restaurant Assistant Linked!*',
+          '',
+          `Restaurant: *${result.restaurant.restaurantName}*`,
+          `Bot ID: \`${identity.botId}\``,
+          `Dashboard URL: ${result.credentials.dashboardUrl}`,
+          `Login ID: \`${result.credentials.username}\``,
+          `Temporary Password: \`${result.credentials.password}\``,
+          '',
+          'Log in to the dashboard to upload your menu, pricing, and policies.',
+        ].join('\n');
+
+        try {
+          await this.sendTextMessage(identity.botJid, selfMessage);
+          this.logger.log(
+            `Sent onboarding credentials self-message to ${identity.botJid}.`,
+          );
+        } catch (sendError) {
+          this.logger.warn(
+            `Could not send self-message credentials to ${identity.botJid}: ${sendError instanceof Error ? sendError.message : String(sendError)}`,
+          );
+        }
+      }
+    } catch (error) {
+      this.logger.error(
+        `Automated onboarding failed for bot_id=${identity.botId}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
+  }
+
+  private async resolveSenderJid(remoteJid: string): Promise<string> {
+    let normalized = jidNormalizedUser(remoteJid);
+    if (normalized.endsWith('@lid') && this.socket) {
+      try {
+        const pnJid =
+          await this.socket.signalRepository.lidMapping.getPNForLID(normalized);
+        if (pnJid) {
+          normalized = jidNormalizedUser(pnJid);
+        }
+      } catch {
+        // Keep normalized LID if mapping is unavailable
+      }
+    }
+    return normalized;
+  }
+
+  private async handleIncomingMessage(message: WAMessage): Promise<void> {
     const remoteJid = message.key.remoteJid;
     if (!remoteJid) {
       return;
     }
 
-    const messageContent = message.message;
-    const text =
-      messageContent?.conversation ??
-      messageContent?.extendedTextMessage?.text ??
-      undefined;
+    const identity =
+      this.botIdentity ?? extractBotIdentity(this.socket?.user ?? undefined);
+    if (!identity) {
+      this.logger.warn(
+        'Cannot process incoming WhatsApp message: bot identity is not initialized yet.',
+      );
+      return;
+    }
+
+    const restaurant = await this.database.query.restaurantsTable.findFirst({
+      where: eq(restaurantsTable.botId, identity.botId),
+    });
+
+    if (!restaurant) {
+      this.logger.warn(
+        `No restaurant provisioned for bot_id=${identity.botId}; ignoring incoming message.`,
+      );
+      return;
+    }
+
+    const senderJid = await this.resolveSenderJid(remoteJid);
+    const mediaMessage = (message.message?.imageMessage ??
+      message.message?.documentMessage) as
+      | { mimetype?: string; fileName?: string; caption?: string }
+      | undefined;
+
+    const text = extractMessageText(message);
+    if (mediaMessage && !text) {
+      await this.maybeHandleOwnerMenuMedia(
+        message,
+        remoteJid,
+        senderJid,
+        identity.botId,
+        restaurant,
+        mediaMessage,
+      );
+      return;
+    }
 
     if (!text) {
       return;
     }
 
-    if (this.pendingRestaurantInfoJids.has(jidNormalizedUser(remoteJid))) {
-      await this.handleRestaurantInfo(remoteJid, text);
-      return;
-    }
-
-    const thread_id = await this.getThreadIdForJid(remoteJid);
+    const agentUrl = (process.env.AGENT_URL ?? 'http://localhost:8000').replace(
+      /\/+$/,
+      '',
+    );
+    const payload: IncomingWhatsAppMessagePayload = {
+      bot_id: identity.botId,
+      senderJid,
+      customerName: message.pushName?.trim() || undefined,
+      message: text,
+      thread_id: `${identity.botId}:${senderJid}`,
+      restaurant_id: restaurant.id,
+      restaurantName: restaurant.restaurantName,
+      timestamp:
+        typeof message.messageTimestamp === 'number'
+          ? message.messageTimestamp
+          : String(message.messageTimestamp ?? Date.now()),
+    };
 
     try {
-      const response = await axios.post(`${agent}/admin-chat-bot`, {
-        message: text,
-        thread_id: thread_id,
-        timestamp: message.messageTimestamp,
-      });
-      if (response.data?.message) {
-        await this.sendTextMessage(remoteJid, response.data.message);
+      const response = await axios.post<AgentMessageResponsePayload>(
+        `${agentUrl}/agent/message`,
+        payload,
+        { timeout: 60000 },
+      );
+
+      const replyText = response.data?.reply ?? response.data?.message;
+      if (replyText) {
+        await this.sendTextMessage(remoteJid, replyText);
       }
+
       this.logger.log(
-        `Incoming bot message forwarded from ${remoteJid} using thread ${thread_id}.`,
+        `Processed incoming message from ${senderJid} [bot_id=${identity.botId}, intent=${response.data?.intent ?? 'UNKNOWN'}].`,
       );
     } catch (error) {
-      this.logger.error('Failed to forward incoming bot message.', error);
+      this.logger.error(
+        `Failed to forward message from ${senderJid} to LangGraph agent: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 
-  private async startRestaurantOnboarding() {
-    const receiver = this.sockets.get('receiver');
-    const receiverJid = receiver?.user?.id;
-    if (!receiverJid) {
-      this.logger.warn('Receiver user ID is unavailable; cannot start restaurant onboarding.');
+  private async maybeHandleOwnerMenuMedia(
+    message: WAMessage,
+    remoteJid: string,
+    senderJid: string,
+    botId: string,
+    restaurant: any,
+    mediaMessage: { mimetype?: string; fileName?: string },
+  ): Promise<void> {
+    const senderDigits = senderJid.split('@')[0]?.replace(/\D/g, '') ?? '';
+    const ownerDigits = String(restaurant.ownerPhoneNumber ?? '').replace(/\D/g, '');
+    if (!ownerDigits || senderDigits !== ownerDigits) {
       return;
     }
 
-    const normalizedJid = jidNormalizedUser(receiverJid);
-    this.pendingRestaurantInfoJids.add(normalizedJid);
-    const bot = this.sockets.get('bot');
-    const receiverLid = await bot?.signalRepository.lidMapping.getLIDForPN(normalizedJid);
-    if (receiverLid) {
-      this.pendingRestaurantInfoJids.add(jidNormalizedUser(receiverLid));
-    }
-    await this.sendToReceiver(this.restaurantInfoRequestMessage);
-    this.logger.log(`Restaurant onboarding started for ${normalizedJid}.`);
-  }
-
-  private parseRestaurantInfo(text: string) {
-    const fields = new Map<string, string>();
-    for (const line of text.split(/\r?\n/)) {
-      const separator = line.indexOf(':');
-      if (separator < 0) {
-        continue;
-      }
-
-      const key = line.slice(0, separator).trim().toLowerCase();
-      const value = line.slice(separator + 1).trim();
-      if (value) {
-        fields.set(key, value);
-      }
-    }
-
-    const restaurantName = fields.get('restaurant name');
-    const ownerName = fields.get('owner name');
-    const phoneNumber = fields.get('restaurant phone number');
-    if (!restaurantName || !ownerName || !phoneNumber) {
-      return null;
-    }
-
-    return {
-      restaurantName,
-      ownerName,
-      phoneNumber,
-      address: fields.get('address'),
-      email: fields.get('restaurant email') ?? fields.get('email'),
-      ownerEmail: fields.get('owner email'),
-      ownerPhoneNumber: fields.get('owner phone number'),
-    };
-  }
-
-  private async handleRestaurantInfo(remoteJid: string, text: string) {
-    const details = this.parseRestaurantInfo(text);
-    if (!details) {
-      await this.sendTextMessage(remoteJid, this.restaurantInfoRequestMessage);
+    const mimeType = mediaMessage.mimetype?.toLowerCase() ?? '';
+    const isPdf = mimeType === 'application/pdf';
+    const isImage = mimeType.startsWith('image/');
+    if (!isPdf && !isImage) {
       return;
     }
 
+    const agentUrl = (process.env.AGENT_URL ?? 'http://localhost:8000').replace(
+      /\/+$/,
+      '',
+    );
     try {
-      const apiUrl = process.env.API_URL ?? 'http://localhost:3000';
-      await axios.post(`${apiUrl}/hotel/first-login`, details);
-      this.pendingRestaurantInfoJids.delete(jidNormalizedUser(remoteJid));
-      this.logger.log(`Restaurant onboarding completed for ${remoteJid}.`);
-    } catch (error) {
-      this.logger.error('Failed to save restaurant onboarding details:', error);
+      const fileBytes = await downloadMediaMessage(message, 'buffer', {});
+      const ext = isPdf ? '.pdf' : mimeType.includes('png') ? '.png' : '.jpg';
+      const filename = mediaMessage.fileName?.trim() || `menu-${Date.now()}${ext}`;
+      const exactBytes = new Uint8Array(fileBytes.length);
+      exactBytes.set(fileBytes);
+
+      const formData = new FormData();
+      formData.append('bot_id', botId);
+      formData.append('restaurant_id', String(restaurant.id));
+      formData.append('restaurantName', restaurant.restaurantName);
+      formData.append('ownerName', restaurant.ownerName);
+      formData.append(
+        'file',
+        new Blob([exactBytes.buffer], {
+          type: mimeType || 'application/octet-stream',
+        }),
+        filename,
+      );
+
+      await axios.post(`${agentUrl}/rag/ingest-file`, formData, {
+        timeout: 120000,
+      });
       await this.sendTextMessage(
         remoteJid,
-        'I could not save those details. Please check the phone number and send the information again using the requested format.',
+        'Menu file received and indexed into your Knowledge Base.',
+      );
+    } catch (error) {
+      this.logger.error(
+        `Owner menu media ingestion failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }
 
-  private async getThreadIdForJid(jid: string): Promise<string> {
-    let normalizedJid = jidNormalizedUser(jid);
-
-    // If it's an @lid JID, try to resolve to phone number JID
-    if (normalizedJid.endsWith('@lid')) {
-      const bot = this.sockets.get('bot');
-      try {
-        const phoneJid = await bot?.signalRepository.lidMapping.getPNForLID(normalizedJid);
-        if (phoneJid) {
-          normalizedJid = jidNormalizedUser(phoneJid);
-        }
-      } catch (err) {
-        this.logger.warn(`Could not resolve phone number for LID ${normalizedJid}: ${err}`);
-      }
-    }
-
-    // 1. Check in-memory cache first
-    const cachedThreadId = this.threadIdsByJid.get(normalizedJid);
-    if (cachedThreadId) {
-      return cachedThreadId;
-    }
-
-    // 2. Check if this JID matches a registered restaurant phone / owner phone
-    try {
-      const cleanPhone = normalizedJid.replace('@s.whatsapp.net', '').replace('@c.us', '').replace(/\D/g, '');
-      if (cleanPhone) {
-        const restaurant = await this.database.query.restaurantsTable.findFirst({
-          where: (restaurants: any, { or, eq }: any) =>
-            or(
-              eq(restaurants.phoneNumber, cleanPhone),
-              eq(restaurants.ownerPhoneNumber, cleanPhone),
-            ),
-        });
-        if (restaurant?.thread_id) {
-          this.threadIdsByJid.set(normalizedJid, restaurant.thread_id);
-          this.logger.log(
-            `Mapped restaurant admin thread ${restaurant.thread_id} for ${normalizedJid}.`,
-          );
-          return restaurant.thread_id;
-        }
-      }
-    } catch (error) {
-      this.logger.error('Error looking up restaurant for thread ID:', error);
-    }
-
-    // 3. Fallback: Deterministic thread ID for customer/guest based on their unique WhatsApp JID
-    this.threadIdsByJid.set(normalizedJid, normalizedJid);
-    return normalizedJid;
-  }
-
-  private async publishReadyToGoLive() {
-    if (
-      this.readyMessagePublished ||
-      this.connectionStates.get('receiver') !== 'open' ||
-      this.connectionStates.get('bot') !== 'open'
-    ) {
+  @EventPattern(KAFKA_TOPICS.BOT_REPLY_READY)
+  async handleBotReplyReadyEvent(payload: BotReplyReadyEvent): Promise<void> {
+    if (!payload || !payload.sender_jid || !payload.message) {
       return;
     }
 
-    this.readyMessagePublished = true;
-    const payload = {
-      event: 'bot_receiver_connected',
-      message: 'Welcome. The bot receiver is connected and ready to assist guests.',
-      timestamp: new Date().toISOString(),
-    };
-    await this.kafkaService.sendMessage(
-      'bot-receiver-connected',
-      payload
-    );
-    this.logger.log('Bot receiver connected event published.');
+    const activeBotId = this.botIdentity?.botId;
+    if (activeBotId && payload.bot_id && payload.bot_id !== activeBotId) {
+      this.logger.warn(
+        `Skipping bot.reply.ready for bot_id=${payload.bot_id} (active bot_id=${activeBotId}).`,
+      );
+      return;
+    }
+
+    if (!this.socket || this.connectionState !== 'open') {
+      this.logger.warn(
+        `WhatsApp socket not open; cannot deliver bot.reply.ready to ${payload.sender_jid}.`,
+      );
+      return;
+    }
+
+    try {
+      await this.sendTextMessage(payload.sender_jid, payload.message);
+      this.logger.log(
+        `Delivered Kafka ${payload.message_type} reply to ${payload.sender_jid} (bot_id=${payload.bot_id}).`,
+      );
+    } catch (error) {
+      this.logger.error(
+        `Failed to send Kafka bot.reply.ready to ${payload.sender_jid}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
-
-
 
   private requestPairingCodeAfterDelay(
     socket: WASocket,
@@ -421,32 +569,33 @@ export class BaileysService implements OnModuleInit {
       return this.pairingRequest;
     }
 
-    this.isPairing = true;
     const request = (async () => {
       if (socket.authState) {
         await new Promise((resolve) => setTimeout(resolve, 6000));
       }
-      if (this.sockets.get('bot') !== socket || socket.authState.creds.registered) {
+      if (this.socket !== socket || socket.authState.creds.registered) {
         throw new Error('Connection Closed');
       }
       return socket.requestPairingCode(cleanPhone);
     })();
 
     this.pairingRequest = request.finally(() => {
-      this.isPairing = false;
       this.pairingRequest = undefined;
     });
     return this.pairingRequest;
   }
-    
-   async initializePairing(phone: string) {
+
+  async initializePairing(phone: string): Promise<{ pairingCode: string }> {
     const cleanPhone = phone.replace(/\D/g, '');
     for (let attempt = 0; attempt < 20; attempt += 1) {
-      const socket = this.sockets.get('bot');
+      const socket = this.socket;
       const registered = socket?.authState?.creds?.registered ?? false;
       if (socket && !registered) {
         try {
-          const code = await this.requestPairingCodeAfterDelay(socket, cleanPhone);
+          const code = await this.requestPairingCodeAfterDelay(
+            socket,
+            cleanPhone,
+          );
           return { pairingCode: code };
         } catch (error) {
           if (
@@ -466,92 +615,62 @@ export class BaileysService implements OnModuleInit {
     );
   }
 
-  getStatus() {
+  getStatus(): BaileysStatusPayload & {
+    setup: {
+      provisioned: boolean;
+      newlyCreated: boolean;
+      botId: string | null;
+      username: string | null;
+      restaurantName: string | null;
+    };
+  } {
+    const registered = Boolean(this.socket?.authState?.creds?.registered);
+    const connected = this.connectionState === 'open';
+    const roleStatus = {
+      connection: this.connectionState,
+      pairingReady: this.pairingReady,
+      registered,
+    };
+
     return {
-      receiver: this.getRoleStatus('receiver'),
-      bot: this.getRoleStatus('bot'),
+      connection: this.connectionState,
+      connected,
+      registered,
+      pairingReady: this.pairingReady,
+      botId: this.botIdentity?.botId ?? null,
+      botJid: this.botIdentity?.botJid ?? null,
+      phoneNumber: this.botIdentity?.phoneNumber ?? null,
+      profileName: this.botIdentity?.profileName ?? null,
+      qrAvailable: Boolean(this.latestQr && !registered && !connected),
+      receiver: roleStatus,
+      bot: roleStatus,
+      setup: this.provisionedSummary,
     };
   }
 
-  private getRoleStatus(role: WhatsAppRole) {
-    const socket = this.sockets.get(role);
+  getQr(): BaileysQrPayload {
+    const registered = Boolean(this.socket?.authState?.creds?.registered);
+    const connected = this.connectionState === 'open';
+
     return {
-      connection: this.connectionStates.get(role) ?? 'closed',
-      pairingReady: this.pairingReady.get(role) ?? false,
-      registered: socket?.authState.creds.registered ?? false,
+      connection: this.connectionState,
+      connected,
+      registered,
+      botId: this.botIdentity?.botId ?? null,
+      qr: connected || registered ? null : this.latestQr,
+      qrDataUrl: connected || registered ? null : this.latestQrDataUrl,
     };
   }
 
-  getQr(role: WhatsAppRole = 'receiver') {
-    const qr = this.latestQrs.get(role);
-    if (!qr) {
-      throw new ServiceUnavailableException(
-        `A ${role} QR code is not available yet. Wait for WhatsApp to initialize and try again.`,
-      );
-    }
-
-    return { role, qr };
-  }
-
-   async sendTextMessage(phone: string, message: string) {
-    const bot = this.sockets.get('bot');
-    if (!bot || this.connectionStates.get('bot') !== 'open') {
+  async sendTextMessage(phoneOrJid: string, message: string): Promise<void> {
+    if (!this.socket || this.connectionState !== 'open') {
       throw new Error('WhatsApp connection is not established.');
     }
 
-    const jid = phone.includes('@')
-      ? jidNormalizedUser(phone)
-      : (() => {
-          const cleanPhone = phone.replace(/\D/g, '');
-          return cleanPhone.length === 10
-            ? cleanPhone + '@s.whatsapp.net'
-            : cleanPhone + '@c.us';
-        })();
+    const jid = phoneOrJid.includes('@')
+      ? jidNormalizedUser(phoneOrJid)
+      : `${phoneOrJid.replace(/\D/g, '')}@s.whatsapp.net`;
 
-    await bot.sendMessage(jid, { text: message });
-  }
-
-  async sendToReceiver(
-    message: string,
-    fallbackPhone?: string,
-    threadId?: string,
-  ): Promise<boolean> {
-    const bot = this.sockets.get('bot');
-    const receiver = this.sockets.get('receiver');
-
-    if (!bot || this.connectionStates.get('bot') !== 'open') {
-      this.logger.warn('Bot WhatsApp connection is not open. Cannot send message to receiver.');
-      return false;
-    }
-
-    const rawId = receiver?.user?.id;
-    let targetJid: string | undefined;
-
-    if (rawId) {
-      targetJid = jidNormalizedUser(rawId);
-    } else if (fallbackPhone) {
-      const cleanPhone = fallbackPhone.replace(/\D/g, '');
-      targetJid = cleanPhone.length === 10 ? cleanPhone + '@s.whatsapp.net' : cleanPhone + '@c.us';
-    }
-
-    if (!targetJid) {
-      this.logger.warn('Receiver session is not connected or user ID is unavailable.');
-      return false;
-    }
-
-    if (threadId) {
-      this.threadIdsByJid.set(targetJid, threadId);
-      const botLid = await bot.signalRepository.lidMapping.getLIDForPN(targetJid);
-      if (botLid) {
-        this.threadIdsByJid.set(jidNormalizedUser(botLid), threadId);
-        this.logger.log(
-          `Mapped receiver JID ${targetJid} and LID ${botLid} to thread ${threadId}.`,
-        );
-      }
-    }
-
-    await bot.sendMessage(targetJid, { text: message });
-    this.logger.log(`Message successfully sent from bot to receiver WhatsApp (${targetJid}).`);
-    return true;
+    await this.socket.sendMessage(jid, { text: message });
   }
 }

@@ -1,13 +1,15 @@
 import React, { useState } from "react";
 import { AxiosError } from "axios";
-import { useNavigate } from "react-router-dom"
-import { motion } from "framer-motion"
-import { Eye, EyeOff } from "lucide-react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { motion } from "framer-motion";
+import { Eye, EyeOff, Mail, QrCode } from "lucide-react";
+import { FaGithub } from "react-icons/fa";
 
 import { useAuth } from "../Contexts/Authcontext";
 
 const Loginpage = () => {
   const navigateto = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const auth = useAuth();
   if (!auth) {
@@ -16,12 +18,12 @@ const Loginpage = () => {
   const { login } = auth;
 
   const [form, setForm] = useState({
-    username: "",
+    username: searchParams.get("username") || "",
     password: "",
   });
 
-  const [error, setError] = useState("")
-  const [showPassword, setShowPassword] = useState(false)
+  const [error, setError] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
   const handlechange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setForm({
@@ -33,41 +35,29 @@ const Loginpage = () => {
   const loginUser = async (e: React.FormEvent<HTMLFormElement>) => {
     try {
       e.preventDefault();
+      setError("");
 
-      if (form.username === "" || form.password === "") {
-        setError("all fields are required");
+      if (form.username.trim() === "" || form.password === "") {
+        setError("Username and password are required.");
         return;
       }
 
-      const loggedInUser = await login(form);
+      const loggedInUser = await login({
+        username: form.username.trim(),
+        password: form.password,
+      });
 
       if (loggedInUser) {
         navigateto("/dashboard");
       }
     } catch (error: unknown) {
       const err = error as AxiosError<{ message: string }>;
-      console.log("Login error response data:", err.response?.data);
-      setError(err.response?.data?.message || "Login failed");
+      setError(err.response?.data?.message || "Invalid username or password.");
     }
   };
 
-  const handleDemoLogin = () => {
-    auth.loginAsDemo();
-    navigateto("/dashboard");
-  };
-
-  const handleGoogleLogin = () => {
-    const authBaseUrl = (
-      import.meta as ImportMeta & {
-        env: { VITE_AUTH_API_BASE_URL: string };
-      }
-    ).env.VITE_AUTH_API_BASE_URL;
-
-    window.location.href = `${authBaseUrl}/auth/google`;
-  };
-
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-100">
+    <div className="min-h-screen flex items-center justify-center bg-gray-100 p-4">
       <motion.div
         initial={{ opacity: 0, y: 40 }}
         animate={{ opacity: 1, y: 0 }}
@@ -78,50 +68,45 @@ const Loginpage = () => {
           initial={{ opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1 }}
-          className="text-2xl font-bold text-center mb-6"
+          className="text-2xl font-bold text-center mb-1"
         >
-          Login
+          Pearson Admin Login
         </motion.h2>
+        <p className="text-xs text-slate-500 text-center mb-6">
+          Use the Login ID &amp; Password generated after scanning your WhatsApp QR
+        </p>
 
         {error && (
           <motion.p
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            className="text-red-500 text-sm mt-2 text-center"
+            className="text-red-500 text-sm mb-3 text-center"
           >
             {error}
           </motion.p>
         )}
 
         <form className="space-y-4" onSubmit={loginUser}>
-          <motion.div
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: 0.2 }}
-          >
-            <label className="block text-sm font-medium mb-1">Username</label>
+          <div>
+            <label className="block text-sm font-medium mb-1">Login ID / Username</label>
             <input
               type="text"
               name="username"
               value={form.username}
-              placeholder="Enter username"
+              placeholder="Enter generated login ID"
               onChange={handlechange}
               className="w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-black"
             />
-          </motion.div>
+          </div>
 
-          <motion.div
-            initial={{ opacity: 0, x: 20 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: 0.25 }}
-          >
+          <div>
             <label className="block text-sm font-medium mb-1">Password</label>
             <div className="relative">
               <input
                 type={showPassword ? "text" : "password"}
                 name="password"
                 value={form.password}
-                placeholder="Enter password"
+                placeholder="Enter temporary password"
                 onChange={handlechange}
                 className="w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-black pr-10"
               />
@@ -133,81 +118,52 @@ const Loginpage = () => {
                 {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
               </button>
             </div>
-          </motion.div>
+          </div>
 
           <motion.button
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.95 }}
-            transition={{ type: "spring", stiffness: 300 }}
+            whileHover={{ scale: 1.01 }}
+            whileTap={{ scale: 0.98 }}
             type="submit"
-            className="w-full py-2 bg-black text-white rounded-lg cursor-pointer font-medium"
+            className="w-full py-2.5 bg-[#113b3a] text-white rounded-lg cursor-pointer font-semibold"
           >
-            Login
+            Sign In
           </motion.button>
 
-          <motion.button
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.95 }}
-            type="button"
-            onClick={handleDemoLogin}
-            className="w-full py-2 border border-slate-300 text-slate-800 rounded-lg text-sm font-semibold hover:bg-slate-50 cursor-pointer flex items-center justify-center gap-1.5"
+          <Link
+            to="/setup"
+            className="w-full py-2 border border-emerald-200 bg-emerald-50/70 text-emerald-900 rounded-lg text-xs font-semibold hover:bg-emerald-100 flex items-center justify-center gap-1.5"
           >
-            <span>✨ Explore with Demo Restaurant</span>
-          </motion.button>
+            <QrCode size={14} />
+            <span>Need to link WhatsApp? Open /setup</span>
+          </Link>
         </form>
 
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.3 }}
-          className="mt-4 text-center"
-        >
-          <p className="text-sm mb-2">Continue with</p>
-
-          <motion.button
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.95 }}
-            transition={{ type: "spring", stiffness: 300 }}
-            onClick={handleGoogleLogin}
-            className="w-full py-2 border rounded-lg flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <img
-              src="https://www.svgrepo.com/show/475656/google-color.svg"
-              alt="google"
-              className="w-5 h-5"
-            />
-            Google
-          </motion.button>
-        </motion.div>
-
-        <motion.p
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.35 }}
-          className="mt-6 text-center text-sm text-gray-600"
-        >
-          Are you an owner or founder?{" "}
-          <motion.a
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            href="mailto:kcprabin2063@gmail.com"
-            className="font-semibold text-black underline underline-offset-4"
-          >
-            Contact us
-          </motion.a>
-          {" · "}
-          <motion.a
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            href="https://github.com/kcprabin"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-semibold text-black underline underline-offset-4"
-          >
-            GitHub
-          </motion.a>
-        </motion.p>
-
+        <div className="mt-6 pt-5 border-t border-slate-200 text-center space-y-2">
+          <p className="text-xs font-semibold text-slate-700">
+            Owned &amp; managed by Team Pearson
+          </p>
+          <p className="text-xs text-slate-500">
+            Open source &mdash; free to use and modify.
+          </p>
+          <div className="pt-1 flex flex-col items-center gap-1.5 text-xs text-slate-600">
+            <a
+              href="mailto:kcprabin2063@gmail.com"
+              className="inline-flex items-center gap-1.5 hover:text-[#113b3a] transition-colors"
+            >
+              <Mail size={13} />
+              <span>Contact &amp; Opportunities: kcprabin2063@gmail.com</span>
+            </a>
+            <a
+              href="https://github.com/kcprabin"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 hover:text-[#113b3a] transition-colors"
+            >
+              <FaGithub size={13} />
+              <span>github.com/kcprabin</span>
+            </a>
+          </div>
+        </div>
       </motion.div>
     </div>
   );
