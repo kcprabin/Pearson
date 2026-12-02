@@ -1,8 +1,13 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { useAuth } from '../Contexts/Authcontext';
 import { api } from '../services/api';
+import {
+  mergeOrders,
+  upsertOrder,
+  type RealtimeConnectionStatus,
+} from '../services/realtime';
 import type {
   Order,
   Feedback,
@@ -44,59 +49,86 @@ const Dashboard: React.FC = () => {
     receiverConnected: false,
     botConnected: false,
   });
+  const [realtimeStatus, setRealtimeStatus] =
+    useState<RealtimeConnectionStatus>('connecting');
+  const realtimeStatusRef = useRef<RealtimeConnectionStatus>('connecting');
 
   const [orderModalOpen, setOrderModalOpen] = useState(false);
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
 
-  const loadInitialData = useCallback(async () => {
+  const syncOrders = useCallback(async () => {
     try {
-      const [fetchedOrders, fetchedFeedback, fetchedWhatsApp, knowledge] =
-        await Promise.all([
-          api.getOrders(restaurantId),
-          api.getFeedback(restaurantId),
-          api.getWhatsAppStatus(),
-          api.getKnowledgeBase(),
-        ]);
-      setOrders(fetchedOrders);
-      setFeedback(fetchedFeedback);
-      setWhatsAppStatus(fetchedWhatsApp);
-      setMenuItems(knowledge.menuItems);
-      setDocuments(knowledge.documents);
-      setPolicies(knowledge.policies);
+      const fetchedOrders = await api.getOrders(restaurantId);
+      setOrders((prev) => mergeOrders(prev, fetchedOrders));
     } catch (e) {
-      console.log('Error initializing dashboard data:', e);
+      console.log('Error syncing orders:', e);
     }
   }, [restaurantId]);
 
   useEffect(() => {
-    void loadInitialData();
-  }, [loadInitialData]);
+    let active = true;
 
-  // Real-time SSE subscription for Kafka -> NestJS order events
+    const init = async () => {
+      try {
+        const [fetchedOrders, fetchedFeedback, fetchedWhatsApp, knowledge] =
+          await Promise.all([
+            api.getOrders(restaurantId),
+            api.getFeedback(restaurantId),
+            api.getWhatsAppStatus(),
+            api.getKnowledgeBase(),
+          ]);
+        if (!active) return;
+        setOrders((prev) => mergeOrders(prev, fetchedOrders));
+        setFeedback(fetchedFeedback);
+        setWhatsAppStatus(fetchedWhatsApp);
+        setMenuItems(knowledge.menuItems);
+        setDocuments(knowledge.documents);
+        setPolicies(knowledge.policies);
+      } catch (e) {
+        console.log('Error initializing dashboard data:', e);
+      }
+    };
+
+    void init();
+    return () => {
+      active = false;
+    };
+  }, [restaurantId]);
+
+  // Real-time SSE subscription for Kafka -> NestJS order events + fallback sync
   useEffect(() => {
-    const unsubscribe = api.subscribeOrdersStream((event) => {
-      if (!event.order) return;
-      const incoming = event.order as Order;
+    const unsubscribe = api.subscribeOrdersStream(
+      (event) => {
+        if (!event.order) return;
+        const incoming = event.order as Order;
+        setOrders((prev) => upsertOrder(prev, incoming));
+      },
+      {
+        onStatusChange: (status) => {
+          realtimeStatusRef.current = status;
+          setRealtimeStatus(status);
+        },
+        onReconnect: () => {
+          void syncOrders();
+        },
+      },
+    );
 
-      setOrders((prev) => {
-        const idx = prev.findIndex(
-          (o) =>
-            String(o.id) === String(incoming.id) ||
-            (Boolean(incoming.orderCode) && o.orderCode === incoming.orderCode),
-        );
-        if (idx >= 0) {
-          const next = [...prev];
-          next[idx] = incoming;
-          return next;
-        }
-        return [incoming, ...prev];
-      });
-    });
+    const statusPollTimer = setInterval(() => {
+      void api.getWhatsAppStatus().then(setWhatsAppStatus).catch(() => {});
+      if (
+        realtimeStatusRef.current === 'reconnecting' ||
+        realtimeStatusRef.current === 'offline'
+      ) {
+        void syncOrders();
+      }
+    }, 10000);
 
     return () => {
       unsubscribe();
+      clearInterval(statusPollTimer);
     };
-  }, [restaurantId, botId]);
+  }, [restaurantId, botId, syncOrders]);
 
   const metrics: DashboardMetrics = useMemo(() => {
     const totalRev = orders.reduce(
@@ -159,10 +191,7 @@ const Dashboard: React.FC = () => {
       ...orderData,
       restaurantName,
     });
-    setOrders((prev) => {
-      if (prev.some((o) => String(o.id) === String(created.id))) return prev;
-      return [created, ...prev];
-    });
+    setOrders((prev) => upsertOrder(prev, created));
   };
 
   const handleSubmitFeedback = async (item: {
@@ -247,6 +276,7 @@ const Dashboard: React.FC = () => {
           whatsAppConnected={Boolean(
             whatsAppStatus.connected || whatsAppStatus.receiverConnected,
           )}
+          realtimeStatus={realtimeStatus}
         />
 
         <main className="page-content">

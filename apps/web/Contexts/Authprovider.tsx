@@ -75,7 +75,24 @@ export const Authprovider = ({ children }: { children: React.ReactNode }) => {
   }, []);
 
   const mapRestaurantToUser = useCallback(
-    (restaurant: any, fallbackToken?: string): user => {
+    (
+      restaurant: {
+        id: number;
+        botId?: string | null;
+        username?: string | null;
+        ownerName?: string | null;
+        restaurantName?: string | null;
+        thread_id?: string | null;
+        token?: string | null;
+        phoneNumber?: string | null;
+        ownerPhoneNumber?: string | null;
+        address?: string | null;
+        email?: string | null;
+        ownerEmail?: string | null;
+        policies?: string | null;
+      },
+      fallbackToken?: string,
+    ): user => {
       const token =
         restaurant.token ||
         fallbackToken ||

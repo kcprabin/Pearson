@@ -458,7 +458,7 @@ export const FeedbackTab: React.FC<FeedbackTabProps> = ({
               ).map(({ key, label }) => (
                 <button
                   key={String(key)}
-                  onClick={() => setRatingFilter(key as any)}
+                  onClick={() => setRatingFilter(key)}
                   className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
                     ratingFilter === key
                       ? 'bg-[#143d3a] text-white shadow-xs'

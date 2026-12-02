@@ -10,11 +10,13 @@ import type {
   BaileysQrPayload,
   OrderRealtimeSseEvent,
 } from '../types/dashboard';
+import type { RealtimeConnectionStatus } from './realtime';
 import { DEMO_TOKEN } from '../Contexts/Authprovider';
 
 const API_BASE =
   import.meta.env.VITE_AUTH_API_BASE_URL || 'http://localhost:3000/hotel';
-const ROOT_API = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+const ROOT_API =
+  import.meta.env.VITE_API_URL || API_BASE.replace(/\/hotel\/?$/, '');
 
 const DEFAULT_ORDERS: Order[] = [
   {
@@ -272,11 +274,30 @@ export const api = {
 
   subscribeOrdersStream(
     onEvent: (event: OrderRealtimeSseEvent) => void,
-    onError?: (err: Event) => void,
+    optionsOrOnError?:
+      | ((err: Event) => void)
+      | {
+          onError?: (err: Event) => void;
+          onStatusChange?: (status: RealtimeConnectionStatus) => void;
+          onReconnect?: () => void;
+        },
   ): () => void {
-    if (isDemoSession() || typeof EventSource === 'undefined') {
+    const opts =
+      typeof optionsOrOnError === 'function'
+        ? { onError: optionsOrOnError }
+        : (optionsOrOnError ?? {});
+
+    if (isDemoSession()) {
+      opts.onStatusChange?.('demo');
       return () => {};
     }
+
+    if (typeof EventSource === 'undefined') {
+      opts.onStatusChange?.('offline');
+      return () => {};
+    }
+
+    opts.onStatusChange?.('connecting');
 
     const token = localStorage.getItem('token');
     const query =
@@ -287,25 +308,47 @@ export const api = {
       withCredentials: true,
     });
 
+    let hasOpenedOnce = false;
+    let wasDisconnected = false;
+
     const handleTyped = (raw: MessageEvent) => {
       try {
         const parsed = JSON.parse(raw.data) as OrderRealtimeSseEvent;
         if (parsed.type === 'order.created' || parsed.type === 'order.updated') {
           onEvent(parsed);
+        } else if (parsed.type === 'heartbeat') {
+          opts.onStatusChange?.('live');
         }
       } catch {
         // Ignore non-JSON payloads
       }
     };
 
+    source.onopen = () => {
+      opts.onStatusChange?.('live');
+      if (hasOpenedOnce && wasDisconnected) {
+        opts.onReconnect?.();
+      }
+      hasOpenedOnce = true;
+      wasDisconnected = false;
+    };
+
     source.addEventListener('order.created', handleTyped);
     source.addEventListener('order.updated', handleTyped);
+    source.addEventListener('heartbeat', handleTyped);
     source.onmessage = handleTyped;
     source.onerror = (err) => {
-      onError?.(err);
+      wasDisconnected = true;
+      opts.onStatusChange?.(
+        source.readyState === EventSource.CLOSED ? 'offline' : 'reconnecting',
+      );
+      opts.onError?.(err);
     };
 
     return () => {
+      source.removeEventListener('order.created', handleTyped);
+      source.removeEventListener('order.updated', handleTyped);
+      source.removeEventListener('heartbeat', handleTyped);
       source.close();
     };
   },
@@ -514,18 +557,28 @@ export const api = {
     const res = await axios.get(`${ROOT_API}/knowledge`, authConfig(5000));
     const data = res.data?.data ?? {};
     const docs: KnowledgeDocument[] = Array.isArray(data.documents)
-      ? data.documents.map((d: any) => ({
-          id: d.id,
-          name: d.title,
-          title: d.title,
-          size: d.fileSize || '—',
-          type: d.docType || 'PDF',
-          uploadedAt: d.createdAt
-            ? new Date(d.createdAt).toLocaleDateString()
-            : 'Just now',
-          status: d.status || 'indexed',
-          chunksIndexed: d.chunksIndexed ?? 0,
-        }))
+      ? data.documents.map(
+          (d: {
+            id: number | string;
+            title: string;
+            fileSize?: string;
+            docType?: string;
+            createdAt?: string;
+            status?: KnowledgeDocument['status'];
+            chunksIndexed?: number;
+          }) => ({
+            id: d.id,
+            name: d.title,
+            title: d.title,
+            size: d.fileSize || '—',
+            type: d.docType || 'PDF',
+            uploadedAt: d.createdAt
+              ? new Date(d.createdAt).toLocaleDateString()
+              : 'Just now',
+            status: d.status || 'indexed',
+            chunksIndexed: d.chunksIndexed ?? 0,
+          }),
+        )
       : [];
 
     return {

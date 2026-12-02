@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Upload,
   FileText,
@@ -67,15 +67,12 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({
   const [dishAvailable, setDishAvailable] = useState(true);
   const [savingDish, setSavingDish] = useState(false);
 
-  const [policyDraft, setPolicyDraft] = useState(policies);
+  const [editedPolicyDraft, setEditedPolicyDraft] = useState<string | null>(null);
+  const policyDraft = editedPolicyDraft ?? policies;
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
-
-  useEffect(() => {
-    setPolicyDraft(policies);
-  }, [policies]);
 
   const notify = (msg: string) => {
     setStatusBanner(msg);
@@ -153,6 +150,7 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({
     setSavingPolicy(true);
     try {
       await onSavePolicies(policyDraft);
+      setEditedPolicyDraft(null);
       notify('Restaurant policies saved and synced to pgvector.');
     } finally {
       setSavingPolicy(false);
@@ -251,7 +249,7 @@ export const KnowledgeTab: React.FC<KnowledgeTabProps> = ({
         <textarea
           rows={4}
           value={policyDraft}
-          onChange={(e) => setPolicyDraft(e.target.value)}
+          onChange={(e) => setEditedPolicyDraft(e.target.value)}
           placeholder="Enter opening hours, delivery zones, minimum order, allergen disclaimers, cancellation window..."
           className="w-full rounded-lg border border-slate-200 p-3 text-xs text-slate-800 focus:border-[#76a495] focus:outline-none focus:ring-1 focus:ring-[#76a495]"
         />

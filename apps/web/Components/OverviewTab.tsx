@@ -82,10 +82,16 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             onClick={() => onSelectView('whatsapp')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#245855] px-3.5 py-2 text-xs font-medium text-emerald-200 transition hover:bg-[#2c6966]"
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+              metrics.whatsAppActive
+                ? 'bg-[#245855] text-emerald-200 hover:bg-[#2c6966]'
+                : 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+            }`}
           >
             <MessageSquare size={14} />
-            <span>WhatsApp Bot Active</span>
+            <span>
+              {metrics.whatsAppActive ? 'WhatsApp Bot Active' : 'WhatsApp Pairing Needed'}
+            </span>
           </button>
           <button
             onClick={onOpenFeedbackModal}

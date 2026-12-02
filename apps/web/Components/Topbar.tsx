@@ -1,7 +1,8 @@
 import React from 'react';
-import { Menu, Plus, Star, Download, LogOut, CheckCircle2, Bot } from 'lucide-react';
+import { Menu, Plus, Star, Download, LogOut, CheckCircle2, Bot, Radio } from 'lucide-react';
 import { useAuth } from '../Contexts/Authcontext';
 import type { DashboardView } from './Sidebar';
+import type { RealtimeConnectionStatus } from '../services/realtime';
 
 interface TopbarProps {
   currentView: DashboardView;
@@ -10,6 +11,7 @@ interface TopbarProps {
   onOpenFeedbackModal: () => void;
   onExportReport: () => void;
   whatsAppConnected: boolean;
+  realtimeStatus?: RealtimeConnectionStatus;
 }
 
 export const Topbar: React.FC<TopbarProps> = ({
@@ -19,6 +21,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   onOpenFeedbackModal,
   onExportReport,
   whatsAppConnected,
+  realtimeStatus = 'connecting',
 }) => {
   const auth = useAuth();
 
@@ -75,6 +78,38 @@ export const Topbar: React.FC<TopbarProps> = ({
           <div className="flex items-center gap-1.5 rounded-full bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800 ring-1 ring-teal-200">
             <Bot size={13} className="text-teal-600" />
             <span>AI Voice Agent: Ready</span>
+          </div>
+
+          <div
+            className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${
+              realtimeStatus === 'live'
+                ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                : realtimeStatus === 'demo'
+                  ? 'bg-slate-50 text-slate-600 ring-slate-200'
+                  : 'bg-amber-50 text-amber-700 ring-amber-200'
+            }`}
+          >
+            <Radio
+              size={12}
+              className={
+                realtimeStatus === 'live'
+                  ? 'text-emerald-500 animate-pulse'
+                  : realtimeStatus === 'demo'
+                    ? 'text-slate-400'
+                    : 'text-amber-500 animate-pulse'
+              }
+            />
+            <span>
+              {realtimeStatus === 'live'
+                ? 'Stream: Live'
+                : realtimeStatus === 'demo'
+                  ? 'Stream: Demo'
+                  : realtimeStatus === 'reconnecting'
+                    ? 'Stream: Reconnecting'
+                    : realtimeStatus === 'offline'
+                      ? 'Stream: Fallback Poll'
+                      : 'Stream: Connecting'}
+            </span>
           </div>
         </div>
 
