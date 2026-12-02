@@ -1,4 +1,4 @@
-import { Controller, Post, Body, Get, Query } from '@nestjs/common';
+import { Body, Controller, Get, Post } from '@nestjs/common';
 import { BaileysService } from './bailey.service.js';
 
 @Controller('whatsapp')
@@ -17,11 +17,8 @@ export class WhatsappController {
   }
 
   @Get('qr')
-  async getQr(@Query('role') role: 'receiver' | 'bot' = 'receiver') {
-    if (role !== 'receiver' && role !== 'bot') {
-      throw new Error('role must be receiver or bot');
-    }
-    return this.baileysService.getQr(role);
+  async getQr() {
+    return this.baileysService.getQr();
   }
 
   @Post('pair')

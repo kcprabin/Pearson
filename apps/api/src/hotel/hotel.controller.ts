@@ -1,20 +1,30 @@
-import { Controller, Post, Body, Param, Res, Req, Get, UnauthorizedException } from '@nestjs/common';
-import type { Request } from 'express';
-import jsonwebtoken from 'jsonwebtoken';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Req,
+  Res,
+} from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { AuthService } from '../auth/auth.service.js';
 import {
   CheckUserDto,
-  FirstLOginDto,
-  UpdateRestroDto,
-  LoginDto,
   feedbackDto,
-  orderByUserDto
+  FirstLOginDto,
+  LoginDto,
+  orderByUserDto,
+  UpdateRestroDto,
 } from './dto/createrestro.dto.js';
 import { HotelService } from './hotel.service.js';
-import type { Response } from 'express';
 
 @Controller('hotel')
 export class HotelController {
-  constructor(private readonly hotelService: HotelService) {}
+  constructor(
+    private readonly hotelService: HotelService,
+    private readonly authService: AuthService,
+  ) {}
 
   @Post('first-login')
   async firstLogin(@Body() firstLoginDto: FirstLOginDto) {
@@ -52,43 +62,11 @@ export class HotelController {
 
   @Get('profile')
   async profile(@Req() req: Request) {
-    const token: string | undefined =
-      req.cookies?.access_token ??
-      (req.headers.authorization?.startsWith('Bearer ')
-        ? req.headers.authorization.slice(7)
-        : undefined);
-
-    if (!token) {
-      throw new UnauthorizedException('No access token provided.');
-    }
-
-    try {
-      const decoded = jsonwebtoken.verify(
-        token,
-        process.env.JWT_SECRET ?? 'default_secret',
-      ) as {
-        thread_id: string;
-        restaurantName: string;
-        ownerName: string;
-      };
-
-      return {
-        statusCode: 200,
-        statusbar: 200,
-        message: 'Profile fetched successfully.',
-        data: {
-          thread_id: decoded.thread_id,
-          restaurantName: decoded.restaurantName,
-          ownerName: decoded.ownerName,
-        },
-      };
-    } catch {
-      throw new UnauthorizedException('Invalid or expired token.');
-    }
+    return this.authService.getProfileFromRequest(req);
   }
 
   @Post('logout')
-  async logout(@Res({ passthrough: true }) res: Response) {
+  logout(@Res({ passthrough: true }) res: Response) {
     return this.hotelService.logout(res);
   }
 
@@ -121,7 +99,15 @@ export class HotelController {
   @Post('Order/:restaurantId')
   async order(
     @Param('restaurantId') restaurantId: string,
-    @Body() body: orderByUserDto ,
+    @Body() body: orderByUserDto,
+  ) {
+    return this.hotelService.order(restaurantId, body);
+  }
+
+  @Post('order/:restaurantId')
+  async orderLowercase(
+    @Param('restaurantId') restaurantId: string,
+    @Body() body: orderByUserDto,
   ) {
     return this.hotelService.order(restaurantId, body);
   }
@@ -134,8 +120,8 @@ export class HotelController {
   @Post('updateOrderStatus/:order_id')
   async updateOrderStatus(
     @Param('order_id') order_id: string,
-    @Body() body: { status: string },
+    @Body() body: { status: string; reason?: string },
   ) {
-    return this.hotelService.updateOrderStatus(order_id, body.status);
+    return this.hotelService.updateOrderStatus(order_id, body.status, body.reason);
   }
 }

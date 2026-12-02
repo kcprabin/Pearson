@@ -105,9 +105,9 @@ export class orderByUserDto {
   @IsNumber({}, { message: 'Restaurant ID must be a number.' })
   restaurantId?: number;
 
+  @IsOptional()
   @IsString({ message: 'Restaurant name must be text.' })
-  @IsNotEmpty({ message: 'Restaurant name is required.' })
-  restaurantName: string;
+  restaurantName?: string;
 
   @IsArray({ message: 'Items must be an array.' })
   @IsNotEmpty({ message: 'Items are required.' })
@@ -118,10 +118,30 @@ export class orderByUserDto {
   @IsNotEmpty({ message: 'Total price is required.' })
   @Min(0, { message: 'Total price must be a positive number.' })
   price: number;
+
   @IsOptional()
   @IsString({ message: 'Order status must be text.' })
   orderStatus?: 'pending' | 'preparing' | 'ready' | 'completed' | 'cancelled';
 
+  @IsOptional()
+  @IsString()
+  orderType?: 'dine-in' | 'takeaway' | 'delivery';
+
+  @IsOptional()
+  @IsString()
+  specialRequests?: string;
+
+  @IsOptional()
+  @IsString()
+  senderJid?: string;
+
+  @IsOptional()
+  @IsString()
+  orderCode?: string;
+
+  @IsOptional()
+  @IsString()
+  botId?: string;
 }
 
 export class updateOrderStatusDto {

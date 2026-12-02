@@ -11,13 +11,66 @@ import {
   Sse,
   UseGuards,
 } from '@nestjs/common';
+import {
+  IsArray,
+  IsIn,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
 import type { Observable } from 'rxjs';
 import {
   JwtAuthGuard,
   type AuthenticatedRequest,
 } from '../auth/jwt-auth.guard.js';
 import { OrdersStreamService } from './orders-stream.service.js';
-import { OrdersService, type CreateOrderInput } from './orders.service.js';
+import { OrdersService } from './orders.service.js';
+
+export class CreateTenantOrderDto {
+  @IsString()
+  @IsNotEmpty()
+  username: string;
+
+  @IsOptional()
+  @IsString()
+  restaurantName?: string;
+
+  @IsArray()
+  @IsString({ each: true })
+  items: string[];
+
+  @IsNumber()
+  @Min(0)
+  price: number;
+
+  @IsOptional()
+  @IsIn(['dine-in', 'takeaway', 'delivery'])
+  orderType?: 'dine-in' | 'takeaway' | 'delivery';
+
+  @IsOptional()
+  @IsString()
+  specialRequests?: string;
+
+  @IsOptional()
+  @IsString()
+  senderJid?: string;
+
+  @IsOptional()
+  @IsString()
+  orderCode?: string;
+}
+
+export class UpdateTenantOrderStatusDto {
+  @IsString()
+  @IsIn(['pending', 'preparing', 'ready', 'completed', 'cancelled'])
+  status: string;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
 
 @Controller('orders')
 export class OrdersController {
@@ -53,7 +106,7 @@ export class OrdersController {
   @Post()
   async createTenantOrder(
     @Req() req: AuthenticatedRequest,
-    @Body() body: CreateOrderInput,
+    @Body() body: CreateTenantOrderDto,
   ) {
     return this.ordersService.createOrderFromApi(req.user!.restaurantId, {
       ...body,
@@ -66,7 +119,7 @@ export class OrdersController {
   async updateTenantOrderStatus(
     @Req() req: AuthenticatedRequest,
     @Param('orderId') orderId: string,
-    @Body() body: { status: string; reason?: string },
+    @Body() body: UpdateTenantOrderStatusDto,
   ) {
     return this.ordersService.updateOrderStatus(orderId, body.status, {
       tenantRestaurantId: req.user!.restaurantId,
