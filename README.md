@@ -16,6 +16,29 @@
 
 ---
 
+## Why Pearson Exists
+
+Small and mid-sized restaurants increasingly receive orders and menu inquiries directly over WhatsApp, yet most either handle chats manually—leading to missed orders during rush hours, slow replies, and human transcription errors—or pay steep **15%–30% aggregator commissions** to third-party delivery apps that own their customer relationships.
+
+Meanwhile, off-the-shelf restaurant chatbots rely on rigid keyword trees that break the moment a customer asks a natural question (*"Which curries are nut-free?"*, *"Swap fries for salad and add extra sauce"*), and require days of manual menu entry and webhook setup before taking a single order.
+
+**Pearson exists to give any restaurant an autonomous, zero-commission WhatsApp ordering concierge and live kitchen dashboard in under two minutes**—requiring nothing more than scanning a QR code and dropping in an existing PDF or photo of their menu.
+
+---
+
+## What Problems It Solves
+
+| Pain Point | How Pearson Solves It |
+| --- | --- |
+| **Missed & Delayed WhatsApp Orders** | A stateful **LangGraph** concierge responds 24/7 in natural language, remembers conversation context across turns, and validates structured orders directly into the kitchen queue. |
+| **Painful Menu Digitization & Updates** | Upload any existing menu (`.pdf`, `.png`, `.jpg`, `.csv`, `.txt`, `.md`, `.json`)—including scanned or photographed paper menus—and **Docling + RapidOCR** automatically chunks and indexes items, prices, and ingredients into `pgvector`. |
+| **Hallucinated Prices & Out-of-Stock Items** | Strict multi-tenant `pgvector` metadata scoping (`bot_id` / `restaurant_id`) and live dish stock toggles ensure the AI only quotes verified menu items and current availability. |
+| **Kitchen Blind Spots & Polling Lag** | Order creation and kitchen transitions (`pending` → `preparing` → `ready` → `completed`) stream in real time over **Apache Kafka** and **Server-Sent Events (SSE)**—no page refreshes required. |
+| **Complex Onboarding & Meta API Bottlenecks** | Scanning a single **Baileys** WhatsApp QR code auto-provisions the restaurant tenant, generates admin credentials, and delivers login details directly to the linked WhatsApp account. |
+| **Disconnected Operational Insights** | An embedded **Admin AI Copilot** and **Customer Feedback** hub let owners query daily sales, inspect WhatsApp transcripts, and reply to low-rated orders from one workspace. |
+
+---
+
 ## Overview
 
 **Pearson** is a full-stack, multi-tenant restaurant automation platform built as a **Turborepo + pnpm** monorepo. Customers message a restaurant's WhatsApp number naturally—asking about ingredients, allergens, or placing orders—while a stateful **LangGraph** agent queries the restaurant's **pgvector** knowledge base, validates structured orders, and streams live fulfillment updates over **Apache Kafka** and **Server-Sent Events (SSE)** to a React + TypeScript operations dashboard.
@@ -77,7 +100,7 @@ flowchart LR
 ### 1. Clone & Boot the Stack
 
 ```bash
-git clone https://github.com/kcprabin/Pearson.git
+git clone [https://github.com/kcprabin/Pearson.git](https://github.com/kcprabin/Pearson.git)
 cd Pearson
 chmod +x scripts/start.sh
 ./scripts/start.sh
