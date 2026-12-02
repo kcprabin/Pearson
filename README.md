@@ -1,285 +1,66 @@
-<div align="center">
+# Pearson — AI-Powered WhatsApp Restaurant Order & Fulfillment System
 
-# PEARSON
+Pearson is an event-driven, self-hosted restaurant ordering and operations platform that turns a standard WhatsApp account into an automated AI ordering assistant paired with a real-time fulfillment dashboard.
 
-### Autonomous AI voice ordering for restaurants
+---
 
-Restaurant ordering through WhatsApp, powered by a NestJS API, a Python AI agent, and event-driven services.
+## Demo Video
 
-![Node.js](https://img.shields.io/badge/Node.js-24%2B-339933?logo=nodedotjs&logoColor=white)
-![pnpm](https://img.shields.io/badge/pnpm-11-F69220?logo=pnpm&logoColor=white)
-![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
-![NestJS](https://img.shields.io/badge/NestJS-API-E0234E?logo=nestjs&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-Agent-009688?logo=fastapi&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+> **Watch the full end-to-end walkthrough** (Single-QR setup, auto-provisioning, knowledge base updates, automated WhatsApp ordering, and live dashboard fulfillment):
 
-</div>
+[![Pearson End-to-End Demo](https://img.shields.io/badge/▶_Watch_Demo_Video-GitHub_Repository-2ea44f?style=for-the-badge)](./docs/demo.mp4)
 
-## Overview
+<!-- 
+  TIP FOR GITHUB:
+  1. Place your screen recording in `docs/demo.mp4` (or drag-and-drop the `.mp4` directly into the GitHub README web editor to generate a native inline player URL).
+  2. Replace the link above with the generated `https://github.com/user-attachments/assets/...` URL so GitHub renders an embedded video player directly on the page.
+-->
 
-PEARSON is an open-source ordering platform for restaurants. It connects WhatsApp through Baileys, uses a Python agent for autonomous ordering conversations, and coordinates the API and agent with Apache Kafka.
+---
 
-The repository includes:
+## System Architecture
 
-- A NestJS API gateway with WhatsApp integration, restaurant onboarding, and Kafka producers.
-- A React and Vite web application.
-- A Python FastAPI agent using LangGraph, RAG, and Google or OpenAI-compatible model integrations.
-- A Drizzle ORM database package for PostgreSQL.
-- A Docker Compose stack containing the application and supporting services.
+```text
+Customer (WhatsApp)
+       │
+       ▼
+Baileys WhatsApp Client (apps/api)
+       │  (forwards message + bot_id)
+       ▼
+LangGraph + RAG Agent (services/agent) ◄──► Pinecone / Vector Knowledge Base
+       │  (intent classification & tool calls)
+       ▼
+Apache Kafka Event Bus
+       │  (order.created, bot.provisioned, status updates)
+       ▼
+NestJS Core API (apps/api) ◄──► PostgreSQL + Drizzle ORM
+       │  (REST + SSE real-time stream)
+       ▼
+React Fulfillment Dashboard (apps/web)
+       │
+       ▼
+Core ComponentsService / PackagePathStackResponsibilityCore API & WhatsApp Gatewayapps/apiNestJS, Baileys, Drizzle ORM, KafkaWhatsApp session management, auto-provisioning, JWT auth, order & restaurant REST/SSE APIsFulfillment Dashboardapps/webReact, Vite, TypeScriptAdmin login, knowledge base & menu management, real-time order board, customer feedbackAI Agent & RAG Engineservices/agentPython, LangGraph, FastAPI, PydanticNatural language menu Q&A, intent routing, and structured order creationDatabase Layerpackages/databasePostgreSQL, Drizzle ORMShared schemas, migrations, and multi-tenant restaurant/order persistenceHow It Works (End-to-End Flow)Automated Environment & Container Boot (scripts/start.sh)Verifies docker and curl, provisions persistent Docker volumes (pearson_postgres_data, pearson_baileys_auth), and initializes .env (prompting interactively for GOOGLE_API_KEY and PINECONE_API_KEY if missing).Starts postgres, kafka, agent, api, and web via Docker Compose, waits for service health checks, and applies Drizzle database migrations (pnpm run db:migrate).One-Time WhatsApp Link & Auto-Provisioningstart.sh polls GET /whatsapp/status. If a session is already registered in pearson_baileys_auth, it reconnects silently without prompting for a QR code.On first boot, it prints a single QR scan prompt in the terminal (and serves the QR at http://localhost:5173/setup via GET /whatsapp/qr).Once scanned, BaileysService triggers AuthService.provisionForBot(), creating the restaurant tenant, generating a unique username and temporary password, emitting Kafka provisioning events, and sending the login credentials directly to the linked WhatsApp account as a self-message.Admin Login & Knowledge Base SetupAdmins sign in at http://localhost:5173 using the generated credentials (POST /auth/login).Updating restaurant details, menu items, and policies (POST /hotel/update-restro/:thread_id) syncs the knowledge base used by the AI agent.Automated Customer Ordering & Real-Time FulfillmentIncoming WhatsApp messages are routed to the Python LangGraph agent (AGENT_URL/agent/message), which answers menu inquiries and dispatches validated orders (POST /hotel/order/:restaurantId).Orders persist in PostgreSQL, publish events over Kafka, and stream live to the React dashboard via Server-Sent Events (SSE) for status updates (POST /hotel/updateOrderStatus/:order_id).Quick StartPrerequisitesDocker & Docker ComposecurlValid Google Gemini API Key and Pinecone API KeyLaunch the StackBashgit clone [https://github.com/kcprabin/Pearson.git](https://github.com/kcprabin/Pearson.git)
 
-## Architecture
-
-```mermaid
-flowchart LR
-    C([Customer on WhatsApp]) <--> W[Baileys sessions]
-    W <--> A[NestJS API :3000]
-    A <--> K{{Kafka :9092}}
-    K <--> G[FastAPI agent :8000]
-    G --> L[FreeLLM proxy :3001]
-    A --> P[(PostgreSQL :5432)]
-    A --> R[(Redis :6379)]
-    A --> M[(MongoDB :27017)]
-    U[React web :5173] --> A
-```
-
-## Prerequisites
-
-- Docker Engine with Docker Compose v2
-- Node.js 24 or newer
-- pnpm 11
-- Python 3.11 or newer
-- `uv` for local agent development
-- Git
-
-Docker is the recommended way to run the complete system. The Compose file builds the API, agent, and web images and starts the required infrastructure.
-
-## Quick start with Docker
-
-Clone the repository and run the setup script:
-
-```bash
-git clone https://github.com/kcprabin/Pearson.git
+for windows (PowerShell):
+use git bash or WSL to run the following commands:
 cd Pearson
 chmod +x scripts/start.sh
 ./scripts/start.sh
-```
 
-The script:
-
-1. Checks Docker and Docker Compose.
-2. Builds and starts the complete Compose stack.
-3. Waits for PostgreSQL, Redis, MongoDB, and Kafka health checks.
-4. Shows the FreeLLM container logs and asks for `GOOGLE_API_KEY` when needed.
-5. Waits for WhatsApp pairing.
-6. Onboards the restaurant through `/hotel/first-login`.
-7. Streams application logs until `Ctrl+C`.
-
-Use `./scripts/start.sh --build` to force a fresh application image build.
-
-### Service URLs
-
-| Service         | Address               |
-| :-------------- | :-------------------- |
-| Web application | http://localhost:5173 |
-| NestJS API      | http://localhost:3000 |
-| FastAPI agent   | http://localhost:8000 |
-| FreeLLM proxy   | http://localhost:3001 |
-| PostgreSQL      | localhost:5432        |
-| Kafka           | localhost:9092        |
-| Redis           | localhost:6379        |
-| MongoDB         | localhost:27017       |
-
-## Environment variables
-
-The startup script creates `.env` if it does not exist. Keep this file out of version control.
-
-```dotenv
-PORT=3000
-POSTGRES_USER=pearson
-POSTGRES_PASSWORD=pearson_dev_password
-POSTGRES_DB=pearson
-DATABASE_URL=postgresql://pearson:pearson_dev_password@localhost:5432/pearson
-MONGO_INITDB_ROOT_USERNAME=pearson
-MONGO_INITDB_ROOT_PASSWORD=pearson_mongo_dev_password
-REDIS_URL=redis://localhost:6379
-KAFKA_BROKERS=localhost:9092
-AGENT_URL=http://localhost:8000
-GOOGLE_API_KEY=your_google_api_key
-PINECONE_API_KEY=your_pinecone_api_key
-```
-
-Container-to-container values are supplied by `docker-compose.yml`; for example, the API uses `kafka:29092` and the agent uses `http://freellmapi:3001/v1` inside the Compose network.
-
-## WhatsApp setup
-
-The API starts separate `receiver` and `bot` Baileys sessions. Authentication data is stored in Docker volumes so it survives container restarts.
-
-Check session status:
-
-```bash
-curl http://localhost:3000/whatsapp/status
-```
-
-Get a QR code response:
-
-```bash
-curl "http://localhost:3000/whatsapp/qr?role=receiver"
-curl "http://localhost:3000/whatsapp/qr?role=bot"
-```
-
-Pair a phone using a WhatsApp linked-device code:
-
-```bash
-curl -X POST http://localhost:3000/whatsapp/pair \
-  -H 'Content-Type: application/json' \
-  -d '{"phone":"15551234567"}'
-```
-
-Send a WhatsApp message:
-
-```bash
-curl -X POST http://localhost:3000/whatsapp/send \
-  -H 'Content-Type: application/json' \
-  -d '{"phone":"15551234567","message":"Hello from PEARSON"}'
-```
-
-## API onboarding endpoints
-
-The startup script asks for restaurant details after WhatsApp is paired. The same flow is available through the API:
-
-```bash
-curl -X POST http://localhost:3000/hotel/checkuser \
-  -H 'Content-Type: application/json' \
-  -d '{"phoneNumber":"15551234567"}'
-```
-
-```bash
-curl -X POST http://localhost:3000/hotel/first-login \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "restaurantName":"Example Restaurant",
-    "ownerName":"Restaurant Owner",
-    "phoneNumber":"15551234567"
-  }'
-```
-
-Other hotel routes include password generation and restaurant updates at `/hotel/generatepassword` and `/hotel/update-restro/:thread_id`.
-
-## Local development
-
-Install workspace dependencies:
-
-```bash
+for Mac/Linux:
+cd Pearson
+chmod +x scripts/start.sh
+./scripts/start.sh
+Enter your GOOGLE_API_KEY  when prompted on first run.Scan the WhatsApp QR code displayed in the terminal (or open http://localhost:5173/setup).Check your WhatsApp Message Yourself chat (or terminal output) for your auto-generated dashboard username and password.Open http://localhost:5173, log in, and configure your restaurant menu/knowledge base.API ReferenceAuthentication (/auth)MethodEndpointAuthDescriptionPOST/auth/loginPublicAuthenticates admin credentials and sets session cookie/tokenGET/auth/profileCookie / BearerValidates active session and returns restaurant profilePOST/auth/logoutCookie / BearerClears session cookie and local auth statePOST/auth/change-passwordJWT GuardUpdates the temporary auto-generated passwordWhatsApp Gateway (/whatsapp)MethodEndpointDescriptionGET/whatsapp/statusReturns { connected, registered } session statusGET/whatsapp/qrReturns the active QR code payload for initial linkingRestaurant, Orders & Agent (/hotel)MethodEndpointDescriptionGET/hotel/getRestaurant/:restaurant_idFetch restaurant profile and configurationPOST/hotel/update-restro/:thread_idUpdate restaurant details and knowledge base contextPOST/hotel/sendMessage/:thread_idForward dashboard chat messages to the LangGraph agentPOST/hotel/order/:restaurantIdCreate a new customer orderGET/hotel/getOrders/:restaurant_idRetrieve restaurant ordersPOST/hotel/updateOrderStatus/:order_idUpdate order fulfillment statusPOST/hotel/feedback/:restaurant_idSubmit customer feedbackGET/hotel/getFeedback/:restaurant_idList customer feedback for the restaurantDevelopment & TestingBash# Install workspace dependencies
 pnpm install
-```
 
-Start infrastructure only:
-
-```bash
-docker compose up -d postgres redis mongo kafka freellmapi
-```
-
-Start the API and agent in separate terminals:
-
-```bash
-pnpm dev:api
-pnpm dev:agent
-```
-
-Start the web application in another terminal:
-
-```bash
-cd apps/web
-pnpm dev
-```
-
-For local Python setup:
-
-```bash
-cd services/agent
-uv sync
-uv run fastapi dev src/main.py
-```
-
-## Database commands
-
-```bash
+# Build shared database package
 pnpm --filter @Pearson/database build
-pnpm --filter @Pearson/database db:migrate
-pnpm --filter @Pearson/database db:generate
-pnpm --filter @Pearson/database db:studio
-```
 
-Run these commands with `DATABASE_URL` pointing to a reachable PostgreSQL instance.
+# Run API & Web unit tests
+pnpm --filter api test
+pnpm --filter web test
 
-## Quality checks
-
-From the repository root:
-
-```bash
-pnpm check-types
-pnpm lint
-pnpm build
-```
-
-API tests:
-
-```bash
-cd apps/api
-pnpm test
-pnpm test:e2e
-```
-
-## Operations
-
-View service status and logs:
-
-```bash
-docker compose ps
-docker compose logs -f api agent web
-```
-
-Stop the stack:
-
-```bash
-docker compose down
-```
-
-Stop the stack and remove persistent volumes:
-
-```bash
-docker compose down -v
-```
-
-The `-v` option deletes PostgreSQL data, Redis data, MongoDB data, FreeLLM data, and WhatsApp authentication volumes.
-
-## Project structure
-
-```text
-Pearson/
-├── apps/
-│   ├── api/                 # NestJS API, Kafka, and Baileys sessions
-│   └── web/                 # React and Vite frontend
-├── packages/
-│   ├── database/            # Drizzle schema and migrations
-│   ├── eslint-config/       # Shared lint configuration
-│   └── typescript-config/   # Shared TypeScript configuration
-├── services/
-│   └── agent/               # FastAPI, LangGraph, and RAG agent
-├── scripts/
-│   └── start.sh             # Full Docker setup and onboarding flow
-├── docker-compose.yml       # Application and infrastructure services
-├── package.json             # Workspace scripts
-└── pnpm-workspace.yaml      # Workspace configuration
-```
-
-## Security
-
-- Never commit `.env` files, API keys, database passwords, or WhatsApp session data.
-- Change the default development credentials before exposing any service outside localhost.
-- Treat restaurant login credentials and pairing codes as secrets.
-- Add authentication, TLS, network restrictions, and secret management before deploying to production.
-
-## License
-
-PEARSON is intended to be an open-source project.
+# Production builds
+pnpm --filter api build
+pnpm --filter web build

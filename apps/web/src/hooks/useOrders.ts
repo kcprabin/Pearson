@@ -144,7 +144,7 @@ export function useOrders(restaurantId: number | string) {
         setActivityFeed((prev) => [
           {
             id: `local-${Date.now()}`,
-            kind: 'order',
+            kind: 'order' as const,
             title: `Order ${nextStatus.toUpperCase()} · #${code}`,
             detail: `Kitchen transitioned #${code} to ${nextStatus}.`,
             timestamp: new Date().toISOString(),

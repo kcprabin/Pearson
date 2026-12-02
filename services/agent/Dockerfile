@@ -5,9 +5,16 @@ WORKDIR /app
 # Install uv for fast, reliable dependency installation
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
-# Install basic networking/runtime utilities
+# Install basic networking/runtime utilities and OpenCV/OCR shared libraries
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
+    libgl1 \
+    libglib2.0-0 \
+    libgomp1 \
+    libsm6 \
+    libxcb1 \
+    libxext6 \
+    libxrender1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy dependency manifests

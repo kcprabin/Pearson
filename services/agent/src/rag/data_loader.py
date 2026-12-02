@@ -64,11 +64,63 @@ def load_documents(uploaded: UploadedFileInput) -> list[Document]:
             tmp_file.write(uploaded.file)
             tmp_path = tmp_file.name
 
-        loader = DoclingLoader(
-            file_path=tmp_path,
-            export_type=ExportType.MARKDOWN,
-        )
-        documents = loader.load()
+        documents: list[Document] = []
+        try:
+            loader = DoclingLoader(
+                file_path=tmp_path,
+                export_type=ExportType.MARKDOWN,
+            )
+            documents = [
+                doc for doc in loader.load() if doc.page_content and doc.page_content.strip()
+            ]
+        except Exception:
+            documents = []
+
+        if not documents and ext == ".pdf":
+            from pypdf import PdfReader
+
+            reader = PdfReader(tmp_path)
+            extracted_pages = [
+                (page.extract_text() or "").strip() for page in reader.pages
+            ]
+            combined = "\n\n".join(p for p in extracted_pages if p)
+            if not combined:
+                from rapidocr_onnxruntime import RapidOCR
+
+                ocr = RapidOCR()
+                ocr_lines: list[str] = []
+                for page in reader.pages:
+                    for image_file in getattr(page, "images", []):
+                        result, _ = ocr(image_file.data)
+                        if result:
+                            ocr_lines.extend(
+                                str(item[1]).strip()
+                                for item in result
+                                if len(item) >= 2 and str(item[1]).strip()
+                            )
+                combined = "\n".join(ocr_lines)
+            if combined:
+                documents = [Document(page_content=combined, metadata={})]
+
+        if not documents and ext in {".jpg", ".jpeg", ".png"}:
+            from rapidocr_onnxruntime import RapidOCR
+
+            ocr = RapidOCR()
+            result, _ = ocr(tmp_path)
+            if result:
+                lines = [
+                    str(item[1]).strip()
+                    for item in result
+                    if len(item) >= 2 and str(item[1]).strip()
+                ]
+                combined = "\n".join(lines)
+                if combined:
+                    documents = [Document(page_content=combined, metadata={})]
+
+        if not documents:
+            raise ValueError(
+                f"No readable text could be extracted from '{uploaded.name}'."
+            )
 
         for doc in documents:
             doc.metadata["source"] = uploaded.name
