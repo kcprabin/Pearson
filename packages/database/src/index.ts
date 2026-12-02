@@ -8,9 +8,8 @@ dotenv.config({
 });
 
 export * as schema from './db/schema.js';
+export * from './contracts/events.js';
+
 export const createDBConnection = (connectionString: string): NodePgDatabase<typeof schema> => {
   return drizzle(connectionString, { schema });
 };
-
-
-
