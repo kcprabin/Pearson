@@ -1,16 +1,17 @@
-from fastapi import FastAPI
-from dotenv import load_dotenv
+from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Thread
-from .utils.state import llminvoke
-from .kafka import consume_messages
+
+from dotenv import load_dotenv
+from fastapi import FastAPI
+
+from .contracts import KAFKA_TOPICS, KnowledgeUpdatedEvent
 from .controllers import router
-from .kafka import connect_kafka
-from threading import Thread
-from .kafka import consume_messages
-
-
-
+from .kafka import connect_kafka, consume_messages, disconnect_kafka
+from .rag import sync_structured_knowledge
 
 for parent in Path(__file__).resolve().parents:
     env_file = parent / ".env"
@@ -20,39 +21,39 @@ for parent in Path(__file__).resolve().parents:
 else:
     load_dotenv(override=False)
 
-app = FastAPI()
-app.include_router(router)
 
-
-
-@app.on_event("startup")
-async def startup_event():
-    """Startup event to connect to Kafka and start consuming messages."""
+def handle_knowledge_updated_event(message: dict) -> None:
+    """Ingest structured menu & policy updates consumed from Kafka."""
     try:
-        connect_kafka()
-        Thread(
-            target=consume_messages,
-            kwargs={
-                "topic": "bot-receiver-connected",
-                "handler": handle_kafka_message,
-            },
-            daemon=True,
-        ).start()
-    except Exception as e:
-        print(f"Error during startup: {e}")
+        event = KnowledgeUpdatedEvent.model_validate(message)
+        count = sync_structured_knowledge(event)
+        print(
+            f"[Kafka] Synchronized {count} pgvector chunks for bot_id={event.bot_id}."
+        )
+    except Exception as exc:
+        print(f"[Kafka] Error processing knowledge.updated event: {exc}")
 
 
-def handle_kafka_message(message: dict):
-    """Handle Kafka events received by the agent."""
-    print(f"Agent received Kafka message: {message}")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if os.getenv("DISABLE_KAFKA") != "true":
+        try:
+            connect_kafka()
+            Thread(
+                target=consume_messages,
+                kwargs={
+                    "topic": [KAFKA_TOPICS["KNOWLEDGE_UPDATED"]],
+                    "handler": handle_knowledge_updated_event,
+                    "group_id": "pearson-agent-rag",
+                },
+                daemon=True,
+            ).start()
+        except Exception as exc:
+            print(f"Kafka startup skipped/deferred: {exc}")
+    yield
+    if os.getenv("DISABLE_KAFKA") != "true":
+        disconnect_kafka()
 
 
-
-
-
-    
-    
-
-
-
-  
+app = FastAPI(title="Pearson LangGraph & RAG Agent", lifespan=lifespan)
+app.include_router(router)

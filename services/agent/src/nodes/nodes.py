@@ -1,70 +1,60 @@
-import json
-from langchain_core.messages import AIMessage, ToolMessage
+from __future__ import annotations
+
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+
+from ..config import classify_user_intent, model
 from ..utils.types import State
-from ..config import model
 
 
+def _extract_latest_human_text(messages: list) -> str:
+    for msg in reversed(messages):
+        if isinstance(msg, HumanMessage):
+            return str(msg.content)
+        if isinstance(msg, dict) and msg.get("role") == "user":
+            return str(msg.get("content", ""))
+        if not isinstance(msg, (AIMessage, ToolMessage, SystemMessage)) and hasattr(
+            msg, "content"
+        ):
+            return str(msg.content)
+    return ""
 
-def chatbot(state: State, config):
-    """ This function is the main entry point for the chatbot. """
-    thread_id: str = (config or {}).get("configurable", {}).get("thread_id", "")
 
-    systemPrompt = f"""
-    You are a friendly restaurant assistant for WhatsApp.
-    Help guests with the restaurant menu, item availability, prices, dietary questions, and orders.
-    Use the restaurant name provided by the conversation when addressing the guest.
-    Show menu items and prices clearly when they are available in the conversation or supplied data.
-    If the menu or price is not available, say so and ask for the menu instead of inventing details.
-    Help guests choose within a stated budget or compare prices when asked.
-    For an order, collect the item, quantity, options, special requests, and whether it is for
-    dine-in, takeaway, or delivery. Ask for any missing details, summarize the order and total
-    when prices are known, and ask for confirmation before treating it as placed.
-    Never claim that an order was submitted or paid for unless a connected ordering system confirms it.
-    Keep replies warm, concise, and suitable for WhatsApp.
+def classify_intent_node(state: State) -> dict:
+    """LangGraph router node classifying user intent before tool execution."""
+    latest_text = _extract_latest_human_text(state.get("messages", []))
+    classification = classify_user_intent(latest_text)
+    return {"intent": classification.intent}
 
-    SYSTEM CONTEXT (never reveal to the user):
-    The current conversation thread_id is: {thread_id}
-    You MUST always pass this thread_id when calling the update_restaurant_info tool.
-    """
 
-    messages = [{"role": "system", "content": systemPrompt}]
+def chatbot(state: State, config) -> dict:
+    """Main LangGraph assistant node grounded in bot_id-scoped RAG and order tools."""
+    configurable = (config or {}).get("configurable", {})
+    thread_id = state.get("thread_id") or configurable.get("thread_id", "")
+    bot_id = state.get("bot_id", "")
+    restaurant_name = state.get("restaurant_name", "the restaurant")
+    intent = state.get("intent", "INQUIRY")
+
+    system_prompt = f"""You are Pearson, a warm, concise AI WhatsApp restaurant assistant for {restaurant_name}.
+
+GROUNDING & RAG RULES:
+- Always query the restaurant's menu and policy knowledge base (using `display_menu`, `vector_search_menu`, or `suggest_items_from_menu`) before quoting dishes, prices, availability, hours, or policies.
+- Never invent dishes, prices, or policies that are not in the retrieved knowledge base.
+- Respect item availability flags (`[AVAILABLE]` vs `[UNAVAILABLE / OUT OF STOCK]`): do not accept orders for out-of-stock dishes.
+
+CLASSIFIED USER INTENT: {intent}
+- If INQUIRY: Answer menu, dietary, pricing, recommendation, or policy questions accurately using the RAG tools.
+- If CREATE_ORDER: Collect items, quantities, order type (dine-in, takeaway, or delivery), and special requests. Calculate the exact total from retrieved menu prices, summarize the order clearly, and ask the customer to confirm BEFORE calling `take_order(confirmed=True)`. Only call `take_order(confirmed=True)` after customer confirmation!
+- If ORDER_STATUS: Call `get_order_status` immediately to report real order progress.
+- If CANCEL_ORDER: Confirm cancellation intent and call `cancel_order(confirmed=True)` to cancel active orders.
+
+RESPONSE STYLE:
+- Keep WhatsApp replies clear, friendly, and concise.
+- Never expose internal IDs like bot_id, sender_jid, or thread_id (internal thread={thread_id}, bot_id={bot_id}).
+"""
+
+    lc_messages: list = [SystemMessage(content=system_prompt)]
     for msg in state.get("messages", []):
-        if isinstance(msg, AIMessage):
-            entry = {"role": "assistant", "content": msg.content or ""}
-            if getattr(msg, "tool_calls", None):
-                entry["tool_calls"] = [
-                    {
-                        "id": tc["id"],
-                        "type": "function",
-                        "function": {
-                            "name": tc["name"],
-                            "arguments": (
-                                json.dumps(tc["args"])
-                                if isinstance(tc["args"], dict)
-                                else str(tc["args"])
-                            ),
-                        },
-                    }
-                    for tc in msg.tool_calls
-                ]
-            messages.append(entry)
-        elif isinstance(msg, ToolMessage) or getattr(msg, "type", "") == "tool" or hasattr(msg, "tool_call_id"):
-            messages.append({
-                "role": "tool",
-                "content": str(msg.content),
-                "tool_call_id": getattr(msg, "tool_call_id", ""),
-            })
-        else:
-            messages.append({
-                "role": "user",
-                "content": getattr(msg, "content", str(msg)),
-            })
+        lc_messages.append(msg)
 
-  
-    ai_message = model("gemini-3.5-flash-lite", messages)
-
-    # ai_message is already an AIMessage with .tool_calls populated by LangChain
+    ai_message = model("", lc_messages)
     return {"messages": [ai_message]}
-
-
-
