@@ -8,34 +8,54 @@ RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; BO
 step() { echo -e "\n${BOLD}${CYAN}══════════════════════════════════════════════════\n  $1\n══════════════════════════════════════════════════${NC}"; }
 die()  { echo -e "${RED}✖ $1${NC}"; exit 1; }
 
-# ─── STEP 1 · Prerequisites ───────────────────────────────────────────────────
+# ─── STEP 1 · Prerequisites & Persistent Volumes ──────────────────────────────
 step "STEP 1 · Checking Prerequisites"
 command -v docker &>/dev/null || die "Docker is not installed."
+command -v curl &>/dev/null || die "curl is not installed."
 DOCKER="docker"; docker info &>/dev/null 2>&1 || DOCKER="sudo docker"
 DC="$DOCKER compose"
 $DC version &>/dev/null || die "Docker Compose (v2) is not available."
 echo -e "${GREEN}✔ Docker & Docker Compose ready.${NC}"
 
-# External volumes keep WhatsApp receiver and bot sessions across `docker compose down -v`.
-for volume in pearson_postgres_data pearson_baileys_receiver_auth pearson_baileys_bot_auth; do
+# External volumes persist PostgreSQL data and the single Baileys WhatsApp session.
+for volume in pearson_postgres_data pearson_baileys_auth; do
   if ! $DOCKER volume inspect "$volume" &>/dev/null; then
     $DOCKER volume create "$volume" >/dev/null
     echo -e "${GREEN}✔ Created persistent volume: $volume${NC}"
   fi
 done
 
+# Ensure .env exists without interactive prompts
+ENV_FILE="$PROJECT_ROOT/.env"
+if [[ ! -f "$ENV_FILE" ]]; then
+  if [[ -f "$PROJECT_ROOT/.env-example" ]]; then
+    cp "$PROJECT_ROOT/.env-example" "$ENV_FILE"
+    echo -e "${YELLOW}⚠ Created .env from .env-example. Update GOOGLE_API_KEY in .env if needed.${NC}"
+  else
+    cat > "$ENV_FILE" <<EOF
+PORT=3000
+POSTGRES_USER=pearson
+POSTGRES_PASSWORD=pearson_dev_password
+POSTGRES_DB=pearson
+DATABASE_URL=postgresql://pearson:pearson_dev_password@localhost:5432/pearson
+KAFKA_BROKERS=localhost:9092
+AGENT_URL=http://localhost:8000
+GOOGLE_API_KEY=
+EOF
+    echo -e "${YELLOW}⚠ Created default .env. Set GOOGLE_API_KEY in .env for AI responses.${NC}"
+  fi
+fi
+
 # ─── STEP 2 · Build & Launch ──────────────────────────────────────────────────
 step "STEP 2 · Starting All Containers"
 NEED_BUILD=false
 BUILD_REASON=""
 
-# Flag: explicit --build / -b argument
 if [[ "${1:-}" == "--build" || "${1:-}" == "-b" ]]; then
   NEED_BUILD=true
   BUILD_REASON="--build flag passed"
 fi
 
-# Flag: any image missing
 for img in pearson-agent pearson-api pearson-web; do
   if ! $DOCKER image inspect "$img:latest" &>/dev/null; then
     NEED_BUILD=true
@@ -48,16 +68,16 @@ if [[ "$NEED_BUILD" == "true" ]]; then
   echo -e "${YELLOW}⚙ Building images (reason: ${BUILD_REASON}) and starting containers...${NC}"
   $DC up -d --build
 else
-  echo -e "${GREEN}⚡ No changes detected — starting with cached images (pass --build to force rebuild)...${NC}"
+  echo -e "${GREEN}⚡ Using cached images (pass --build to force rebuild)...${NC}"
   $DC up -d --no-build
 fi
 echo -e "${GREEN}✔ All containers launched.${NC}"
 
 # ─── STEP 3 · Health Check ────────────────────────────────────────────────────
-step "STEP 3 · Health Check — Waiting for Containers"
+step "STEP 3 · Health Check — Waiting for Services"
 MAX_WAIT=120; INTERVAL=3
 
-for C in pearson-postgres pearson-kafka; do
+for C in pearson-postgres pearson-kafka pearson-api; do
   ELAPSED=0; printf "  %-25s " "$C"
   while true; do
     ST=$($DOCKER inspect --format='{{.State.Health.Status}}' "$C" 2>/dev/null || echo "missing")
@@ -69,62 +89,45 @@ for C in pearson-postgres pearson-kafka; do
   done
 done
 
-for C in pearson-agent pearson-api pearson-web; do
+for C in pearson-agent pearson-web; do
   ST=$($DOCKER inspect --format='{{.State.Status}}' "$C" 2>/dev/null || echo "missing")
   printf "  %-25s " "$C"
   [[ "$ST" == "running" ]] && echo -e "${GREEN}✔ running${NC}" || { echo -e "${RED}✖ $ST${NC}"; $DOCKER logs --tail=30 "$C" 2>&1 || true; die "'$C' not running."; }
 done
-echo -e "\n${GREEN}✔ All containers are up and healthy!${NC}"
+echo -e "\n${GREEN}✔ All services are up!${NC}"
 
-# ─── STEP 4 · Gemini API Key & .env Setup ─────────────────────────────────────
-step "STEP 4 · Gemini API Key & .env Setup"
-ENV_FILE="$PROJECT_ROOT/.env"
-EXISTING_KEY=$([[ -f "$ENV_FILE" ]] && grep -E '^GOOGLE_API_KEY=.+' "$ENV_FILE" | cut -d'=' -f2- | tr -d '[:space:]' || true)
-
-if [[ -n "$EXISTING_KEY" ]]; then
-  echo -e "${GREEN}✔ GOOGLE_API_KEY already set in .env — skipping setup.${NC}"
-else
-  read -rp "$(echo -e "${BOLD}Enter your GOOGLE_API_KEY: ${NC}")" USER_KEY
-  [[ -z "$USER_KEY" ]] && die "No API key entered."
-
-  cat > "$ENV_FILE" <<EOF
-PORT=3000
-POSTGRES_USER=pearson
-POSTGRES_PASSWORD=pearson_dev_password
-POSTGRES_DB=pearson
-DATABASE_URL=postgresql://pearson:pearson_dev_password@localhost:5432/pearson
-KAFKA_BROKERS=localhost:9092
-AGENT_URL=http://agent:8000
-PINECONE_API_KEY=REPLACE_WITH_YOUR_PINECONE_KEY
-GOOGLE_API_KEY=$USER_KEY
-EOF
-  echo -e "${GREEN}✔ .env written — recreating agent & api...${NC}"
-  $DC up -d --force-recreate agent api
-  sleep 3
-fi
-
-# ─── STEP 4.5 · Database Migration ────────────────────────────────────────────
-step "STEP 4.5 · Running Database Migrations"
+# ─── STEP 4 · Database Migration ──────────────────────────────────────────────
+step "STEP 4 · Running Database Migrations"
 $DOCKER exec pearson-api sh -c 'cd /app/packages/database && pnpm run db:migrate' || die "Database migration (pnpm run db:migrate) failed."
-echo -e "${GREEN}✔ Database migrations applied successfully.${NC}"
+echo -e "${GREEN}✔ Database migrations applied.${NC}"
 
-# ─── STEP 5 · WhatsApp Pairing & Restaurant First Login ───────────────────────
-step "STEP 5 · WhatsApp Pairing & Restaurant First Login"
+# ─── STEP 5 · Single-Step WhatsApp QR & Auto-Provisioning ─────────────────────
+step "STEP 5 · Single-Step WhatsApp Link & Auto-Provisioning"
 
-if $DOCKER logs --tail=300 pearson-api 2>&1 | grep -q "Connected to WhatsApp as bot."; then
-  echo -e "${GREEN}✔ WhatsApp already connected (receiver & bot).${NC}\n"
+fetch_wa_status() {
+  curl -fsS "http://localhost:3000/whatsapp/status" 2>/dev/null || true
+}
+
+is_wa_connected() {
+  local json="$1"
+  printf '%s' "$json" | $DOCKER exec -i pearson-api node -e '
+    let s=""; process.stdin.on("data",d=>s+=d).on("end",()=>{
+      try { const j = JSON.parse(s); console.log(j.connected ? "true" : "false"); }
+      catch { console.log("false"); }
+    });' 2>/dev/null || echo "false"
+}
+
+WA_STATUS_JSON="$(fetch_wa_status)"
+if [[ "$(is_wa_connected "$WA_STATUS_JSON")" == "true" ]]; then
+  echo -e "${GREEN}✔ WhatsApp session already active — skipping QR prompt.${NC}"
 else
-  echo -e "${YELLOW}Waiting for WhatsApp connection — if unpaired, QR codes will appear below:${NC}\n"
+  echo -e "${YELLOW}Waiting for WhatsApp link. Scan the QR code below OR open http://localhost:5173/setup :${NC}\n"
 
   (
-    $DOCKER logs -f --tail=50 pearson-api 2>&1 | while IFS= read -r line; do
+    $DOCKER logs -f --tail=60 pearson-api 2>&1 | while IFS= read -r line; do
       echo -e "$line"
-      low="${line,,}"
-      if [[ "$low" =~ "qr ready" ]]; then
-        role="WHATSAPP"; col="$GREEN"
-        [[ "$low" =~ "receiver" ]] && { role="RECEIVER"; col="$CYAN"; }
-        [[ "$low" =~ "bot" ]] && role="BOT"
-        echo -e "\n${col}╔═══════════════════════════════════════════════════════════╗\n║  🔲  SCAN ${role} QR CODE ABOVE IN WHATSAPP               ║\n╚═══════════════════════════════════════════════════════════╝${NC}\n"
+      if [[ "${line,,}" =~ "whatsapp qr ready" ]]; then
+        echo -e "\n${GREEN}╔═══════════════════════════════════════════════════════════╗\n║  🔲  SCAN THE QR CODE ABOVE IN WHATSAPP (Linked Devices)  ║\n║  Or scan in browser: http://localhost:5173/setup          ║\n╚═══════════════════════════════════════════════════════════╝${NC}\n"
       fi
     done
   ) &
@@ -133,11 +136,15 @@ else
 
   WAIT=0
   PAIR_TIMEOUT=180
-  until $DOCKER logs --tail=300 pearson-api 2>&1 | grep -q "Connected to WhatsApp as bot."; do
+  while true; do
+    WA_STATUS_JSON="$(fetch_wa_status)"
+    if [[ "$(is_wa_connected "$WA_STATUS_JSON")" == "true" ]]; then
+      break
+    fi
     if [[ "$WAIT" -ge "$PAIR_TIMEOUT" ]]; then
       kill "$PAIR_LOG_PID" 2>/dev/null || true
       wait "$PAIR_LOG_PID" 2>/dev/null || true
-      die "Timed out waiting for WhatsApp pairing. Re-run ./scripts/start.sh to scan QR."
+      die "Timed out waiting for WhatsApp QR scan. Re-run ./scripts/start.sh to try again."
     fi
     sleep "$INTERVAL"
     WAIT=$((WAIT + INTERVAL))
@@ -146,50 +153,27 @@ else
   kill "$PAIR_LOG_PID" 2>/dev/null || true
   wait "$PAIR_LOG_PID" 2>/dev/null || true
   trap - EXIT
-  echo -e "\n${GREEN}✔ Both Receiver and Bot WhatsApp sessions are connected!${NC}\n"
+  echo -e "\n${GREEN}✔ WhatsApp connected and tenant provisioned automatically!${NC}"
 fi
 
-read -rp "Restaurant phone number (10-15 digits): " R_PHONE
-[[ "$R_PHONE" =~ ^[0-9]{10,15}$ ]] || die "Phone number must be 10 to 15 digits."
+# Print summary from provisioned session / logs
+BOT_SUMMARY=$(printf '%s' "$WA_STATUS_JSON" | $DOCKER exec -i pearson-api node -e '
+  let s=""; process.stdin.on("data",d=>s+=d).on("end",()=>{
+    try {
+      const j = JSON.parse(s);
+      const u = j.setup?.username ? ` | Login ID: ${j.setup.username}` : "";
+      console.log(`Bot ID: ${j.botId ?? "active"}${u}`);
+    } catch {}
+  });' 2>/dev/null || true)
 
-EXISTS=$(curl -fsS -X POST "http://localhost:3000/hotel/checkuser" -H "Content-Type: application/json" \
-  -d "{\"phoneNumber\":\"$R_PHONE\"}" | $DOCKER exec -i pearson-api node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(!!JSON.parse(s).exists)}catch{console.log(false)}})') || die "Failed /hotel/checkuser."
-
-if [[ "$EXISTS" == "true" ]]; then
-  echo -e "${YELLOW}✔ Restaurant already registered for $R_PHONE — skipping onboarding.${NC}"
-  LAST_CREDS=$($DOCKER logs --tail=500 pearson-api 2>&1 | grep -oE 'username=[^,]+, password=[^[:space:]]+' | tail -n 1 || true)
-  [[ -n "$LAST_CREDS" ]] && echo -e "${CYAN}  Last logged credentials: ${BOLD}$LAST_CREDS${NC}"
-else
-  read -rp "Restaurant name: " R_NAME
-  read -rp "Owner name: " O_NAME
-  read -rp "Owner phone number (optional): " O_PHONE
-  read -rp "Restaurant address (optional): " R_ADDR
-  read -rp "Restaurant email (optional): " R_EMAIL
-  read -rp "Owner email (optional): " O_EMAIL
-  [[ -z "$R_NAME" || -z "$O_NAME" ]] && die "Restaurant name and owner name are required."
-
-  PAYLOAD=$(R_NAME="$R_NAME" O_NAME="$O_NAME" R_PHONE="$R_PHONE" O_PHONE="$O_PHONE" R_ADDR="$R_ADDR" R_EMAIL="$R_EMAIL" O_EMAIL="$O_EMAIL" $DOCKER exec -i -e R_NAME -e O_NAME -e R_PHONE -e O_PHONE -e R_ADDR -e R_EMAIL -e O_EMAIL pearson-api node -e '
-    const p = { restaurantName: process.env.R_NAME, ownerName: process.env.O_NAME, phoneNumber: process.env.R_PHONE };
-    for (const [k, v] of Object.entries({ ownerPhoneNumber: process.env.O_PHONE, address: process.env.R_ADDR, email: process.env.R_EMAIL, ownerEmail: process.env.O_EMAIL })) if (v) p[k] = v;
-    process.stdout.write(JSON.stringify(p));')
-
-  RESP=$(curl -fsS -X POST "http://localhost:3000/hotel/first-login" -H "Content-Type: application/json" -d "$PAYLOAD") || die "Failed /hotel/first-login."
-
-  CREDS=$(printf '%s' "$RESP" | $DOCKER exec -i pearson-api node -e '
-    let s=""; process.stdin.on("data",d=>s+=d).on("end",()=>{
-      try {
-        const r = JSON.parse(s);
-        const d = r.data?.data ?? r.data ?? {};
-        if (d.username || d.password) console.log(`username=${d.username}, password=${d.password} (Thread ID: ${r.convo_Id ?? "N/A"})`);
-      } catch {}
-    });')
-  [[ -z "$CREDS" ]] && CREDS=$($DOCKER logs --tail=500 pearson-api 2>&1 | grep -oE 'username=[^,]+, password=[^[:space:]]+' | tail -n 1 || true)
-
-  echo -e "\n${GREEN}╔═══════════════════════════════════════════════════════════╗${NC}"
-  echo -e "${GREEN}║  🔑  RESTAURANT LOGIN CREDENTIALS                         ║${NC}"
-  echo -e "${GREEN}║  ${BOLD}${CREDS:-Check pearson-api logs below}${NC}"
-  echo -e "${GREEN}╚═══════════════════════════════════════════════════════════╝${NC}"
-fi
+echo -e "\n${GREEN}╔═══════════════════════════════════════════════════════════╗${NC}"
+echo -e "${GREEN}║  🚀  PEARSON IS READY                                     ║${NC}"
+echo -e "${GREEN}║  Dashboard : ${BOLD}http://localhost:5173${NC}${GREEN}                        ║${NC}"
+echo -e "${GREEN}║  Setup Page: ${BOLD}http://localhost:5173/setup${NC}${GREEN}                  ║${NC}"
+[[ -n "$BOT_SUMMARY" ]] && echo -e "${GREEN}║  ${BOLD}${BOT_SUMMARY}${NC}"
+echo -e "${GREEN}║  Note: On first link, credentials are printed in API logs ║${NC}"
+echo -e "${GREEN}║        and sent to your linked WhatsApp as a self-message.║${NC}"
+echo -e "${GREEN}╚═══════════════════════════════════════════════════════════╝${NC}"
 
 # ─── STEP 6 · Live Container Logs (Runs Until Ctrl+C) ────────────────────────
 step "STEP 6 · Live Container Logs"
@@ -206,17 +190,6 @@ shutdown_stack() {
 trap shutdown_stack INT TERM
 
 while true; do
-  $DC logs -f --tail=100 agent api web 2>/dev/null | while IFS= read -r line; do
-    echo -e "$line"
-    low="${line,,}"
-    if [[ "$low" =~ "qr ready" ]]; then
-      role="WHATSAPP"; col="$GREEN"
-      [[ "$low" =~ "receiver" ]] && { role="RECEIVER"; col="$CYAN"; }
-      [[ "$low" =~ "bot" ]] && role="BOT"
-      echo -e "\n${col}╔═══════════════════════════════════════════════════════════╗\n║  🔲  ${role} QR CODE IS COMING — scan in WhatsApp        ║\n╚═══════════════════════════════════════════════════════════╝\n"
-    elif [[ "$line" =~ Generated\ restaurant\ login\ credentials:\ (.+) ]]; then
-      echo -e "\n${YELLOW}╔═══════════════════════════════════════════════════════════╗\n║  🔑  CREDENTIALS: ${BOLD}${BASH_REMATCH[1]}${NC}${YELLOW}\n╚═══════════════════════════════════════════════════════════╝\n"
-    fi
-  done || true
+  $DC logs -f --tail=50 agent api web 2>/dev/null || true
   sleep 2
 done

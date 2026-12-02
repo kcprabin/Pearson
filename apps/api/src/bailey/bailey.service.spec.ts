@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { BaileysService } from './bailey.service.js';
-import { KafkaService } from '../kafka/kafka.service.js';
+import { AuthService } from '../auth/auth.service.js';
 import { DRIZZLE } from '../database/database.module.js';
 
 describe('BaileysService', () => {
@@ -11,8 +11,8 @@ describe('BaileysService', () => {
       providers: [
         BaileysService,
         {
-          provide: KafkaService,
-          useValue: { sendMessage: vi.fn() },
+          provide: AuthService,
+          useValue: { provisionForBot: vi.fn() },
         },
         {
           provide: DRIZZLE,
@@ -42,9 +42,10 @@ describe('BaileysService', () => {
     'requests a pairing code with a normalized phone number',
     async () => {
       const requestPairingCode = vi.fn().mockResolvedValue('ABCD-1234');
-      (service as any).sockets = new Map([
-        ['bot', { authState: { creds: { registered: false } }, requestPairingCode }],
-      ]);
+      (service as any).socket = {
+        authState: { creds: { registered: false } },
+        requestPairingCode,
+      };
 
       await expect(service.initializePairing('+1 (555) 123-4567')).resolves.toEqual({
         pairingCode: 'ABCD-1234',
@@ -58,9 +59,10 @@ describe('BaileysService', () => {
     'returns a retryable error when the socket closes during pairing',
     async () => {
       const requestPairingCode = vi.fn().mockRejectedValue(new Error('Connection Closed'));
-      (service as any).sockets = new Map([
-        ['bot', { authState: { creds: { registered: true } }, requestPairingCode }],
-      ]);
+      (service as any).socket = {
+        authState: { creds: { registered: true } },
+        requestPairingCode,
+      };
       (service as any).pairingReady = true;
 
       await expect(service.initializePairing('15551234567')).rejects.toThrow(

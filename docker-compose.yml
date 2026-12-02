@@ -109,9 +109,9 @@ services:
       API_URL: http://api:3000
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
       PINECONE_API_KEY: ${PINECONE_API_KEY:-}
+      BAILEYS_AUTH_DIR: /app/apps/api/auth_info_baileys
     volumes:
-      - baileys_receiver_auth:/app/apps/api/auth_info_baileys_receiver
-      - baileys_bot_auth:/app/apps/api/auth_info_baileys_bot
+      - baileys_auth:/app/apps/api/auth_info_baileys
     healthcheck:
       test:
         [
@@ -145,9 +145,6 @@ volumes:
   postgres_data:
     name: pearson_postgres_data
     external: true
-  baileys_receiver_auth:
-    name: pearson_baileys_receiver_auth
-    external: true
-  baileys_bot_auth:
-    name: pearson_baileys_bot_auth
+  baileys_auth:
+    name: pearson_baileys_auth
     external: true
