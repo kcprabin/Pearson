@@ -25,12 +25,14 @@ for volume in pearson_postgres_data pearson_baileys_auth; do
   fi
 done
 
-# Ensure .env exists without interactive prompts
+# Ensure .env exists and prompt for missing/placeholder API keys when interactive
 ENV_FILE="$PROJECT_ROOT/.env"
+ENV_CREATED=false
 if [[ ! -f "$ENV_FILE" ]]; then
+  ENV_CREATED=true
   if [[ -f "$PROJECT_ROOT/.env-example" ]]; then
     cp "$PROJECT_ROOT/.env-example" "$ENV_FILE"
-    echo -e "${YELLOW}⚠ Created .env from .env-example. Update GOOGLE_API_KEY in .env if needed.${NC}"
+    echo -e "${YELLOW}⚠ Created .env from .env-example.${NC}"
   else
     cat > "$ENV_FILE" <<EOF
 PORT=3000
@@ -41,8 +43,47 @@ DATABASE_URL=postgresql://pearson:pearson_dev_password@localhost:5432/pearson
 KAFKA_BROKERS=localhost:9092
 AGENT_URL=http://localhost:8000
 GOOGLE_API_KEY=
+PINECONE_API_KEY=
 EOF
-    echo -e "${YELLOW}⚠ Created default .env. Set GOOGLE_API_KEY in .env for AI responses.${NC}"
+    echo -e "${YELLOW}⚠ Created default .env.${NC}"
+  fi
+fi
+
+get_env_var() {
+  local key="$1"
+  grep -E "^${key}=" "$ENV_FILE" | tail -n 1 | cut -d'=' -f2- | tr -d '\r' || true
+}
+
+set_env_var() {
+  local key="$1" val="$2"
+  local tmp_file
+  tmp_file="$(mktemp)"
+  grep -v -E "^${key}=" "$ENV_FILE" > "$tmp_file" || true
+  printf '%s=%s\n' "$key" "$val" >> "$tmp_file"
+  mv "$tmp_file" "$ENV_FILE"
+}
+
+GOOGLE_KEY_VAL="$(get_env_var GOOGLE_API_KEY)"
+PINECONE_KEY_VAL="$(get_env_var PINECONE_API_KEY)"
+NEEDS_GOOGLE=false
+NEEDS_PINECONE=false
+[[ -z "$GOOGLE_KEY_VAL" || "$GOOGLE_KEY_VAL" == "your_freellm_api_key_or_google_api_key" ]] && NEEDS_GOOGLE=true
+[[ -z "$PINECONE_KEY_VAL" || "$PINECONE_KEY_VAL" == "your_pinecone_api_key" ]] && NEEDS_PINECONE=true
+
+if [[ "$ENV_CREATED" == "true" || "$NEEDS_GOOGLE" == "true" || "$NEEDS_PINECONE" == "true" ]]; then
+  if [[ -t 0 ]]; then
+    echo -e "\n${CYAN}Configure .env API keys (press Enter to skip/keep current):${NC}"
+    if [[ "$NEEDS_GOOGLE" == "true" ]]; then
+      read -r -p "  GOOGLE_API_KEY: " INPUT_GOOGLE_KEY
+      [[ -n "$INPUT_GOOGLE_KEY" ]] && set_env_var "GOOGLE_API_KEY" "$INPUT_GOOGLE_KEY"
+    fi
+    if [[ "$NEEDS_PINECONE" == "true" ]]; then
+      read -r -p "  PINECONE_API_KEY: " INPUT_PINECONE_KEY
+      [[ -n "$INPUT_PINECONE_KEY" ]] && set_env_var "PINECONE_API_KEY" "$INPUT_PINECONE_KEY"
+    fi
+  else
+    [[ "$NEEDS_GOOGLE" == "true" ]] && echo -e "${YELLOW}⚠ GOOGLE_API_KEY is not set in .env (non-interactive shell, skipping prompt).${NC}"
+    [[ "$NEEDS_PINECONE" == "true" ]] && echo -e "${YELLOW}⚠ PINECONE_API_KEY is not set in .env (non-interactive shell, skipping prompt).${NC}"
   fi
 fi
 
@@ -101,32 +142,50 @@ step "STEP 4 · Running Database Migrations"
 $DOCKER exec pearson-api sh -c 'cd /app/packages/database && pnpm run db:migrate' || die "Database migration (pnpm run db:migrate) failed."
 echo -e "${GREEN}✔ Database migrations applied.${NC}"
 
-# ─── STEP 5 · Single-Step WhatsApp QR & Auto-Provisioning ─────────────────────
-step "STEP 5 · Single-Step WhatsApp Link & Auto-Provisioning"
+# ─── STEP 5 · One-Time WhatsApp QR & Auto-Provisioning ────────────────────────
+step "STEP 5 · One-Time WhatsApp Link & Auto-Provisioning"
 
 fetch_wa_status() {
   curl -fsS "http://localhost:3000/whatsapp/status" 2>/dev/null || true
 }
 
-is_wa_connected() {
-  local json="$1"
-  printf '%s' "$json" | $DOCKER exec -i pearson-api node -e '
-    let s=""; process.stdin.on("data",d=>s+=d).on("end",()=>{
-      try { const j = JSON.parse(s); console.log(j.connected ? "true" : "false"); }
-      catch { console.log("false"); }
-    });' 2>/dev/null || echo "false"
+get_wa_field() {
+  local json="$1" field="$2"
+  printf '%s' "$json" | $DOCKER exec -i pearson-api node -e "
+    let s=''; process.stdin.on('data',d=>s+=d).on('end',()=>{
+      try { const j = JSON.parse(s); console.log(j['$field'] ? 'true' : 'false'); }
+      catch { console.log('false'); }
+    });" 2>/dev/null || echo "false"
 }
 
 WA_STATUS_JSON="$(fetch_wa_status)"
-if [[ "$(is_wa_connected "$WA_STATUS_JSON")" == "true" ]]; then
-  echo -e "${GREEN}✔ WhatsApp session already active — skipping QR prompt.${NC}"
+WA_CONNECTED="$(get_wa_field "$WA_STATUS_JSON" connected)"
+WA_REGISTERED="$(get_wa_field "$WA_STATUS_JSON" registered)"
+
+if [[ "$WA_CONNECTED" != "true" && "$WA_REGISTERED" == "true" ]]; then
+  echo -e "${CYAN}Restoring existing WhatsApp session...${NC}"
+  RECONNECT_WAIT=0
+  while [[ "$RECONNECT_WAIT" -lt 30 ]]; do
+    sleep "$INTERVAL"
+    RECONNECT_WAIT=$((RECONNECT_WAIT + INTERVAL))
+    WA_STATUS_JSON="$(fetch_wa_status)"
+    WA_CONNECTED="$(get_wa_field "$WA_STATUS_JSON" connected)"
+    WA_REGISTERED="$(get_wa_field "$WA_STATUS_JSON" registered)"
+    [[ "$WA_CONNECTED" == "true" || "$WA_REGISTERED" != "true" ]] && break
+  done
+fi
+
+if [[ "$WA_CONNECTED" == "true" ]]; then
+  echo -e "${GREEN}✔ WhatsApp session already active — skipping one-time QR prompt.${NC}"
 else
-  echo -e "${YELLOW}Waiting for WhatsApp link. Scan the QR code below OR open http://localhost:5173/setup :${NC}\n"
+  echo -e "${YELLOW}Waiting for one-time WhatsApp link. Scan the QR code below OR open http://localhost:5173/setup :${NC}\n"
 
   (
+    QR_BANNER_SHOWN=false
     $DOCKER logs -f --tail=60 pearson-api 2>&1 | while IFS= read -r line; do
       echo -e "$line"
-      if [[ "${line,,}" =~ "whatsapp qr ready" ]]; then
+      if [[ "$QR_BANNER_SHOWN" == "false" && "${line,,}" =~ "whatsapp qr ready" ]]; then
+        QR_BANNER_SHOWN=true
         echo -e "\n${GREEN}╔═══════════════════════════════════════════════════════════╗\n║  🔲  SCAN THE QR CODE ABOVE IN WHATSAPP (Linked Devices)  ║\n║  Or scan in browser: http://localhost:5173/setup          ║\n╚═══════════════════════════════════════════════════════════╝${NC}\n"
       fi
     done
@@ -138,7 +197,7 @@ else
   PAIR_TIMEOUT=180
   while true; do
     WA_STATUS_JSON="$(fetch_wa_status)"
-    if [[ "$(is_wa_connected "$WA_STATUS_JSON")" == "true" ]]; then
+    if [[ "$(get_wa_field "$WA_STATUS_JSON" connected)" == "true" ]]; then
       break
     fi
     if [[ "$WAIT" -ge "$PAIR_TIMEOUT" ]]; then

@@ -4,16 +4,9 @@ import {
   Get,
   Param,
   Post,
-  Req,
-  Res,
 } from '@nestjs/common';
-import type { Request, Response } from 'express';
-import { AuthService } from '../auth/auth.service.js';
 import {
-  CheckUserDto,
   feedbackDto,
-  FirstLOginDto,
-  LoginDto,
   orderByUserDto,
   UpdateRestroDto,
 } from './dto/createrestro.dto.js';
@@ -21,15 +14,7 @@ import { HotelService } from './hotel.service.js';
 
 @Controller('hotel')
 export class HotelController {
-  constructor(
-    private readonly hotelService: HotelService,
-    private readonly authService: AuthService,
-  ) {}
-
-  @Post('first-login')
-  async firstLogin(@Body() firstLoginDto: FirstLOginDto) {
-    return this.hotelService.firstLogin(firstLoginDto);
-  }
+  constructor(private readonly hotelService: HotelService) {}
 
   @Post('update-restro/:thread_id')
   async updateRestro(
@@ -40,34 +25,6 @@ export class HotelController {
       ...updateRestroDto,
       thread_id,
     });
-  }
-
-  @Post('generatepassword')
-  async generatePassword(@Body() params: { username: string }) {
-    return this.hotelService.generatePassword(params);
-  }
-
-  @Post('checkuser')
-  async checkuser(@Body() params: CheckUserDto) {
-    return this.hotelService.checkUser(params.phoneNumber);
-  }
-
-  @Post('login')
-  async login(
-    @Body() params: LoginDto,
-    @Res({ passthrough: true }) res: Response,
-  ) {
-    return this.hotelService.login(params, res);
-  }
-
-  @Get('profile')
-  async profile(@Req() req: Request) {
-    return this.authService.getProfileFromRequest(req);
-  }
-
-  @Post('logout')
-  logout(@Res({ passthrough: true }) res: Response) {
-    return this.hotelService.logout(res);
   }
 
   @Post('sendMessage/:thread_id')
@@ -96,16 +53,8 @@ export class HotelController {
     return this.hotelService.getFeedback(restaurant_id);
   }
 
-  @Post('Order/:restaurantId')
-  async order(
-    @Param('restaurantId') restaurantId: string,
-    @Body() body: orderByUserDto,
-  ) {
-    return this.hotelService.order(restaurantId, body);
-  }
-
   @Post('order/:restaurantId')
-  async orderLowercase(
+  async order(
     @Param('restaurantId') restaurantId: string,
     @Body() body: orderByUserDto,
   ) {

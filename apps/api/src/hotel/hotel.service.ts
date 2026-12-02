@@ -1,26 +1,19 @@
 import {
   BadRequestException,
-  ConflictException,
   Inject,
   Injectable,
   InternalServerErrorException,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { KAFKA_TOPICS, schema } from '@Pearson/database';
+import { schema } from '@Pearson/database';
 import axios from 'axios';
 import { eq } from 'drizzle-orm';
-import type { Response } from 'express';
 import { AuthService } from '../auth/auth.service.js';
-import { generateTemporaryPassword, hashPassword } from '../auth/password.util.js';
 import { DRIZZLE } from '../database/database.module.js';
-import { KafkaService } from '../kafka/kafka.service.js';
 import { OrdersService } from '../orders/orders.service.js';
 import type {
-  CheckUserDto,
   feedbackDto,
-  FirstLOginDto,
-  LoginDto,
   UpdateRestroDto,
 } from './dto/createrestro.dto.js';
 
@@ -32,90 +25,9 @@ export class HotelService {
 
   constructor(
     @Inject(DRIZZLE) private readonly database: any,
-    private readonly kafkaService: KafkaService,
     private readonly authService: AuthService,
     private readonly ordersService: OrdersService,
   ) {}
-
-  async firstLogin(firstLoginDto: FirstLOginDto) {
-    const {
-      restaurantName,
-      ownerName,
-      phoneNumber,
-      ownerPhoneNumber,
-      address,
-      email,
-      ownerEmail,
-    } = firstLoginDto;
-
-    const normalizedPhone = String(phoneNumber ?? '').replace(/\D/g, '');
-    if (normalizedPhone.length < 10 || normalizedPhone.length > 15) {
-      throw new BadRequestException(
-        'Phone number must be between 10 and 15 digits.',
-      );
-    }
-
-    const existingRestaurant =
-      await this.database.query.restaurantsTable.findFirst({
-        where: eq(restaurantsTable.phoneNumber, normalizedPhone),
-      });
-
-    if (existingRestaurant) {
-      throw new ConflictException('Restaurant already exists.');
-    }
-
-    const threadId = crypto.randomUUID();
-    const credentials = await this.generatePassword({ username: ownerName });
-    const hashedPassword = hashPassword(credentials.data.password);
-
-    let newRestaurant: any;
-    try {
-      const [created] = await this.database
-        .insert(restaurantsTable)
-        .values({
-          botId: normalizedPhone,
-          restaurantName,
-          ownerName,
-          phoneNumber: normalizedPhone,
-          ownerPhoneNumber: ownerPhoneNumber
-            ? String(ownerPhoneNumber)
-            : undefined,
-          address,
-          email,
-          ownerEmail,
-          thread_id: threadId,
-          username: credentials.data.username,
-          password: hashedPassword,
-        })
-        .returning();
-      newRestaurant = created;
-    } catch (error) {
-      this.logger.error('Error creating restaurant:', error);
-      throw new InternalServerErrorException('Failed to create restaurant.');
-    }
-
-    const payload = {
-      restaurant_id: newRestaurant.id,
-      bot_id: newRestaurant.botId ?? normalizedPhone,
-      restaurantName: newRestaurant.restaurantName,
-      ownerName: newRestaurant.ownerName,
-      thread_id: newRestaurant.thread_id,
-    };
-
-    await this.kafkaService.sendMessage(
-      KAFKA_TOPICS.RESTAURANT_CREATED_LEGACY,
-      payload,
-      payload.bot_id,
-    );
-
-    return {
-      statusCode: 200,
-      statusbar: 200,
-      data: credentials,
-      message: 'Restaurant created successfully with id and password.',
-      convo_Id: newRestaurant.thread_id,
-    };
-  }
 
   async updateRestro(updateRestroDto: UpdateRestroDto) {
     const {
@@ -178,45 +90,6 @@ export class HotelService {
       statusbar: 200,
       message: 'Restaurant updated successfully.',
     };
-  }
-
-  async generatePassword(body: { username: string }) {
-    const { username } = body;
-    const password = generateTemporaryPassword(14);
-    const credentials = { username, password };
-    return {
-      statusCode: 200,
-      statusbar: 200,
-      data: credentials,
-      message: 'Password generated successfully.',
-    };
-  }
-
-  async checkUser(phoneNumber: CheckUserDto['phoneNumber']) {
-    const normalizedPhoneNumber = String(phoneNumber ?? '').replace(/\D/g, '');
-    if (!normalizedPhoneNumber) {
-      throw new BadRequestException('Phone number is required.');
-    }
-
-    const restaurant = await this.database.query.restaurantsTable.findFirst({
-      where: eq(restaurantsTable.phoneNumber, normalizedPhoneNumber),
-    });
-
-    return {
-      statusCode: 200,
-      exists: Boolean(restaurant),
-      message: restaurant
-        ? 'User already exists.'
-        : 'User does not exist. You can continue with first login.',
-    };
-  }
-
-  async login(loginDto: LoginDto, res: Response) {
-    return this.authService.login(loginDto, res);
-  }
-
-  logout(res: Response) {
-    return this.authService.logout(res);
   }
 
   async chatWithBot(thread_id: string, message: string) {

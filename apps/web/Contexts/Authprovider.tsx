@@ -29,6 +29,9 @@ const DEMO_USER: user = {
 };
 
 const AUTH_STORAGE_KEY = 'pearson_auth_user';
+const AUTH_API_BASE_URL =
+  import.meta.env.VITE_AUTH_API_BASE_URL ||
+  `${(import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/+$/, '')}/auth`;
 
 export const Authprovider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<user | null>(() => {
@@ -133,12 +136,10 @@ export const Authprovider = ({ children }: { children: React.ReactNode }) => {
         return;
       }
 
-      const authBaseUrl =
-        import.meta.env.VITE_AUTH_API_BASE_URL || 'http://localhost:3000/hotel';
       const token = localStorage.getItem('token');
 
       try {
-        const res = await axios.get(`${authBaseUrl}/profile`, {
+        const res = await axios.get(`${AUTH_API_BASE_URL}/profile`, {
           withCredentials: true,
           headers: token ? { Authorization: `Bearer ${token}` } : undefined,
           timeout: 3000,
@@ -165,11 +166,8 @@ export const Authprovider = ({ children }: { children: React.ReactNode }) => {
   }, [mapRestaurantToUser, syncHotelId, user?.isDemo, user?.token]);
 
   const login = async (form: { username: string; password: string }) => {
-    const authBaseUrl =
-      import.meta.env.VITE_AUTH_API_BASE_URL || 'http://localhost:3000/hotel';
-
     try {
-      const res = await axios.post(`${authBaseUrl}/login`, form, {
+      const res = await axios.post(`${AUTH_API_BASE_URL}/login`, form, {
         withCredentials: true,
         timeout: 5000,
       });
@@ -204,11 +202,9 @@ export const Authprovider = ({ children }: { children: React.ReactNode }) => {
   };
 
   const logout = async () => {
-    const authBaseUrl =
-      import.meta.env.VITE_AUTH_API_BASE_URL || 'http://localhost:3000/hotel';
     try {
       await axios.post(
-        `${authBaseUrl}/logout`,
+        `${AUTH_API_BASE_URL}/logout`,
         {},
         { withCredentials: true, timeout: 2000 },
       );
@@ -236,11 +232,9 @@ export const Authprovider = ({ children }: { children: React.ReactNode }) => {
     if (user?.isDemo || user?.token === DEMO_TOKEN) {
       return;
     }
-    const authBaseUrl =
-      import.meta.env.VITE_AUTH_API_BASE_URL || 'http://localhost:3000/hotel';
     const token = localStorage.getItem('token');
     try {
-      const res = await axios.get(`${authBaseUrl}/profile`, {
+      const res = await axios.get(`${AUTH_API_BASE_URL}/profile`, {
         withCredentials: true,
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         timeout: 3000,
