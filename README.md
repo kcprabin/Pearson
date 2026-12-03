@@ -100,7 +100,7 @@ flowchart LR
 ### 1. Clone & Boot the Stack
 
 ```bash
-git clone [https://github.com/kcprabin/Pearson.git](https://github.com/kcprabin/Pearson.git)
+git clone https://github.com/kcprabin/Pearson.git
 cd Pearson
 chmod +x scripts/start.sh
 ./scripts/start.sh
